@@ -169,6 +169,14 @@ the portability subset's limits forced on the PC's GPU); the rest on the Mac:
 - **Linking:** the recompiled functions are `__attribute__((weak))` and host overrides rely on a strong symbol
   winning (lld today, `x86_ops.h:31`). Apple's linker should honour that too, but confirm it early with one override
   and a test that calls through `__imp__`.
+- **ARM64 and floating point** (M3-B, `ports/rotk-xbox/notes/rotkx-18-arm64-lockstep.md`): the preset `linux-aarch64`
+  cross-builds ROTK for 64-bit ARM Linux on the PC (`sdk/cmake/linux-aarch64.cmake`, an aarch64 root file system); it
+  runs under QEMU, the game on lavapipe and the headless harness. Off Windows everything is built with
+  `-ffp-contract=off` (no fused multiply-add: the recompiled code had none to fuse, but 24 host files did on ARM64), and
+  lockstep resets ARM64's FPCR as it does x86's MXCSR. An x86-64 and an aarch64 build stayed bit for bit the same
+  through the film and Helm's Deep: by replay (233 one-second checks, and every 4 KB page at every one of 12,000 steps)
+  and in online co-op over UDP (51,360 frames). The Windows ARM64 presets still contract (proposed: the flag on those
+  two presets only). The Mac checks wait for the Mac.
 - **Vulkan on Metal** (`gpu/vk.cpp`, `gpu/vk_loader.cpp`):
   - The loader opens `libvulkan.1.dylib` from `Contents/Frameworks` (bundle the loader plus the ICD and its JSON),
     with `VK_KHR_portability_enumeration`, `VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR`, and
@@ -223,6 +231,11 @@ files call Win32 directly (`launcher/src/config.cpp` alone uses about 40 distinc
   Windows player could desync. Build the generated code with `-ffp-contract=off` everywhere, run the lockstep checks
   between an x86-64 and an ARM64 build, and only allow mixed-architecture co-op once they match; until then, warn or
   block it.
+  - M3-B: on Linux they match (rotkx-18), with `-ffp-contract=off` off Windows. Mixed-architecture co-op stays
+    refused, as any other exe is (`ExeHash`), until a build identity both exes share replaces it. That identity has
+    to name the game and the recompiled code, the Athelas version, the lockstep protocol, the floating-point model
+    (contraction off and musl's maths; the Windows ARM64 builds don't have it yet) and, until the Mac and Windows on
+    ARM have passed the same check, the architecture.
 - **Vulkan-on-Metal gaps:** a missing feature that ROTK's combiners need could mean a shader workaround. Find out in
   week one of M3 by running a frame capture of the menu and of level 1.
 - **16 KB pages:** a game that changes protection at 4 KB granularity and relies on the fault could misbehave. ROTK
