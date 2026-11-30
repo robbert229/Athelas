@@ -120,6 +120,45 @@ jobs:
             dnf install -y -q clang mingw64-gcc-c++ mingw64-headers git >/dev/null &&
             git config --global --add safe.directory /w &&
             sdk/smoke/wincheck.sh $(git ls-files "sdk/runtime/*.cpp" "ports/rotk-xbox/rotkxbox/src/*.cpp")'
+  # the macOS side of the SDK on Apple Silicon (M3), as the linux job: xbe_smoke and xbe_port_check built with the
+  # Xcode tools' clang and linker for macOS 13 and up, then started. The runner's VM has no Vulkan driver, so the
+  # Vulkan run is left out; the window opens through SDL's Cocoa (the runner has a logged-in desktop). Actions isn't
+  # turned on for the fork, so these steps were run by hand on a Mac (ports/rotk-xbox/notes/rotkx-15-macos.md).
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          brew install ninja
+          cmake --version | head -1
+          clang++ --version | head -1
+      - name: Build xbe_smoke and xbe_port_check
+        run: |
+          cmake -S sdk/smoke -B sdk/smoke/build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DXBE_PORT=$PWD/ports/rotk-xbox/rotkxbox
+          ninja -C sdk/smoke/build xbe_smoke xbe_port_check
+      - name: Run them
+        working-directory: sdk/smoke/build
+        env:
+          SDL_AUDIO_DRIVER: dummy
+        run: |
+          lipo -archs xbe_smoke
+          otool -l xbe_smoke | grep -A3 LC_BUILD_VERSION | grep minos
+          ./xbe_smoke
+          ./xbe_smoke --window --frames 60
+          # the port's real start, as far as finding the game: 2 is "no game files"
+          code=0; ./xbe_port_check --no-dialogs || code=$?
+          [ "$code" = 2 ] || { echo "xbe_port_check exited $code, not 2"; exit 1; }
+      - name: The .app's icon and Info.plist
+        run: |
+          python3 sdk/cmake/make_icns.py /tmp/ROTKXbox.icns launcher/art/icon_256.png launcher/art/icon_1024.png
+          sips -g pixelWidth /tmp/ROTKXbox.icns
+          plutil -lint sdk/cmake/Info.plist.in
+          bash -n ports/rotk-xbox/rotkxbox/build.sh ports/rotk-xbox/rotkxbox/release_mac.sh
+      - name: Logs
+        if: always()
+        run: tail -n 40 sdk/smoke/build/logs/*.log || true
   publish:
     if: github.ref_type == 'tag'
     needs: build
