@@ -255,6 +255,8 @@ public:
         cur_->cmds.push_back(c);
     }
 
+    void Idle() override { inner_->Idle(); }
+
     void Flush() override {
         cur_->cmds.push_back(Cmd{Op::Flush});
         Wait(Submit(), WaitFor::Flush, "flush");

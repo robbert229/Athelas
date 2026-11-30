@@ -64,6 +64,9 @@ public:
     virtual void WaitFence(uint32_t) {}
     virtual bool Busy(uint32_t /*resource*/) { return false; }
     virtual void WaitResource(uint32_t /*resource*/) {}
+    // the process is ending (off Windows, d3d::IdleGpu): the work sent to the GPU finished, nothing more sent after it.
+    // From any thread, while the title may still be drawing; it may block (a hung GPU), so the caller bounds it
+    virtual void Idle() {}
 
 private:
     uint32_t fence_ = 0;
