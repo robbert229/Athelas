@@ -91,3 +91,23 @@ inline void ws_opt(int& level, int& opt) {
 }
 inline int setsockopt(SOCKET s, int lv, int o, const char* v, int l) { ws_opt(lv, o); return ::setsockopt(s, lv, o, static_cast<const void*>(v), socklen_t(l)); }
 inline int getsockopt(SOCKET s, int lv, int o, char* v, int* l) { ws_opt(lv, o); socklen_t n = socklen_t(*l); int r = ::getsockopt(s, lv, o, v, &n); *l = int(n); return r; }
+#ifdef __APPLE__
+// macOS has no SOCK_CLOEXEC or accept4, and SIGPIPE is the socket's option (SO_NOSIGPIPE): each socket made here
+// gets FD_CLOEXEC when asked and SO_NOSIGPIPE always, so a send's MSG_NOSIGNAL can be 0
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0x10000000
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+inline SOCKET ws_own(SOCKET s, bool cloexec) {
+    if (s < 0) return s;
+    if (cloexec) fcntl(s, F_SETFD, FD_CLOEXEC);
+    int on = 1;
+    ::setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(sizeof on));
+    return s;
+}
+inline SOCKET ws_socket(int af, int type, int proto) { return ws_own(::socket(af, type & ~SOCK_CLOEXEC, proto), type & SOCK_CLOEXEC); }
+inline SOCKET accept4(SOCKET s, sockaddr* a, socklen_t* l, int flags) { return ws_own(::accept(s, a, l), flags & SOCK_CLOEXEC); }
+#define socket(af, type, proto) ws_socket(af, type, proto)
+#endif
