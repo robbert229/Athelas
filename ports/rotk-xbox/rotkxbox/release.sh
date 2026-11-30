@@ -42,6 +42,9 @@ if [ "$1" != "--in-container" ]; then
     if command -v podman >/dev/null; then
         PODMAN=(podman)
     elif command -v distrobox-host-exec >/dev/null; then
+        # a checkout outside the folders the box shares shows up under /run/host, a path the host's podman doesn't
+        # have (neither its working folder nor the -v mounts): the script runs again on the host, from the host's path
+        case "$HERE" in /run/host/*) cd / && exec distrobox-host-exec "${HERE#/run/host}/release.sh" "$@" ;; esac
         PODMAN=(distrobox-host-exec podman)
     else
         fail "podman is needed (Fedora: sudo dnf install podman; Ubuntu: sudo apt install podman)."
