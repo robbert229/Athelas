@@ -19,6 +19,11 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+#ifdef __APPLE__
+#include <climits>
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#endif
 #endif
 #include "xbe/xbe.h"
 #include "xdk/d3d8.h"
@@ -167,6 +172,24 @@ std::wstring HandoverEvent(unsigned long process) {
     return L"Local\\" + std::wstring(app::kGame.name) + L"Handover-" + std::to_wstring(process);
 }
 
+#ifndef _WIN32
+std::string ExePath() {
+#ifdef __APPLE__
+    uint32_t n = 0;
+    _NSGetExecutablePath(nullptr, &n);
+    std::string p(n, '\0');
+    if (_NSGetExecutablePath(p.data(), &n) != 0) return {};
+    p.resize(std::strlen(p.c_str()));
+    char real[PATH_MAX];
+    return realpath(p.c_str(), real) ? std::string(real) : p;  // symbolic links resolved, as /proc/self/exe
+#else
+    char self[4096] = {};
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    return std::string(self, n > 0 ? size_t(n) : 0);
+#endif
+}
+#endif
+
 void Relaunch(const char* exe) {
     logx::Flush();
 #ifdef _WIN32
@@ -205,22 +228,25 @@ void Relaunch(const char* exe) {
     }
     std::_Exit(0);
 #else
-    char self[4096] = {};
-    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    std::string path = std::string(self, n > 0 ? size_t(n) : 0);
+    std::string path = ExePath();
     path = path.substr(0, path.find_last_of('/') + 1) + exe;
 #ifdef XBE_HEADLESS
     // the harness comes back without arguments (GAME_DIR names the game)
     execl(path.c_str(), path.c_str(), nullptr);
 #else
     // the arguments kept (--config, --game, --log...), as on Windows: --relaunched added, --launcher dropped
-    std::vector<std::string> args{path};
+    std::vector<std::string> args{path}, given;
+#ifdef __APPLE__
+    for (int i = 0; i < *_NSGetArgc(); i++) given.push_back((*_NSGetArgv())[i]);
+#else
     std::ifstream line("/proc/self/cmdline", std::ios::binary);
-    bool first = true, marked = false;
-    for (std::string a; std::getline(line, a, '\0'); first = false) {
-        if (first || a == "--launcher") continue;
-        marked = marked || a == "--relaunched";
-        args.push_back(a);
+    for (std::string a; std::getline(line, a, '\0');) given.push_back(a);
+#endif
+    bool marked = false;
+    for (size_t i = 1; i < given.size(); i++) {
+        if (given[i] == "--launcher") continue;
+        marked = marked || given[i] == "--relaunched";
+        args.push_back(given[i]);
     }
     if (!marked) args.push_back("--relaunched");
     std::vector<char*> argv;

@@ -166,8 +166,10 @@ uint64_t ExeHash() {
         char b[MAX_PATH] = {};
         GetModuleFileNameA(nullptr, b, MAX_PATH);
         path = b;
+#elif defined(__APPLE__)
+        path = kernel::ExePath();
 #else
-        path = "/proc/self/exe";
+        path = "/proc/self/exe";  // the file this process started from, even if it was replaced since
 #endif
         uint64_t v = 1469598103934665603ull;
         if (FILE* f = std::fopen(path.c_str(), "rb")) {
