@@ -22,7 +22,8 @@ REPO=$(realpath "$REPO"); GEN=$(realpath "$GEN"); mkdir -p "$OUT"; OUT=$(realpat
 EXE=${EXE:-$(basename "$GEN")}; GEN_OBJ=${GEN_OBJ:-$OUT/gen}; mkdir -p "$GEN_OBJ" "$OUT/host"
 H=$(dirname "$(realpath "$0")"); RT=$(dirname "$H")/runtime
 CXX=${CXX:-clang++}; JOBS=${JOBS:-$(nproc)}
-BASE="-std=c++20 ${ARCH:--march=x86-64-v2} -fno-strict-aliasing"
+# -ffp-contract=off: no fused multiply-add, so an ARM64 build computes what an x86-64 one does (XbeRecomp.cmake)
+BASE="-std=c++20 ${ARCH:--march=x86-64-v2} -fno-strict-aliasing -ffp-contract=off"
 # toml++ (header only) for the settings file code: TOML_INCLUDE, or the copy a CMake build of the repo fetched
 TOML_INCLUDE=${TOML_INCLUDE:-$(ls -d "$REPO"/out/build/*/_deps/tomlplusplus-src/include 2>/dev/null | head -1)}
 HOST="$BASE -O1 -g -I$REPO/src -I$RT -I$GEN -I$H -I$H/compat -I$TOML_INCLUDE -DXBE_RAW_VERTICES=0 -DXBE_RENDER_THREAD=0 -DXBE_HEADLESS=1"

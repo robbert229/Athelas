@@ -101,10 +101,16 @@ void WaitTurn(Part* me, std::unique_lock<std::mutex>& l) {
 
 // the SSE rounding and denormal state every participant runs with (round to nearest, no flush to zero, exceptions
 // masked: 0x1F80, the default): a driver or overlay that changed it on a thread (a hook in Present) would make that PC's
-// sums differ. Set again whenever a participant gets the turn (and after each present, d3d8.cpp). x86 only.
+// sums differ. Set again whenever a participant gets the turn (and after each present, d3d8.cpp). On ARM64 off Windows
+// the same for FPCR: round to nearest, no flush to zero (FZ, FZ16), NaNs carried through (DN off).
 void ResetFloatState() {
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
     if (_mm_getcsr() != 0x1F80) _mm_setcsr(0x1F80);
+#elif defined(__aarch64__) && !defined(_WIN32)
+    constexpr uint64_t kMode = (3ull << 22) | (1ull << 24) | (1ull << 25) | (1ull << 19);  // RMode, FZ, DN, FZ16
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    if (fpcr & kMode) __asm__ volatile("msr fpcr, %0" : : "r"(fpcr & ~kMode));
 #endif
 }
 

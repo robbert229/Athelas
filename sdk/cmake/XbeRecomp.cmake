@@ -196,6 +196,13 @@ function(xbe_host_runtime target)
         target_include_directories(${target} PRIVATE ${XBE_SDK_DIR}/harness/compat)
     endif()
     target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+    if(NOT WIN32)
+        # a * b + c never fused into one rounding: ARM64 (and x86 with FMA) would otherwise compute what x86-64-v2
+        # can't, and online co-op between them would part (notes/mac-linux-plan.md, Risks). The generated code and
+        # every host source alike. On x86-64-v2, which has no FMA, the results are the same (the generated code's
+        # objects too; some host files' instructions are chosen differently)
+        target_compile_options(${target} PRIVATE -ffp-contract=off)
+    endif()
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(${target} PRIVATE XBE_HAS_UPNP=1 MINIUPNP_STATICLIB)
     target_include_directories(${target} PRIVATE ${miniupnpc_SOURCE_DIR}/miniupnpc/include)
