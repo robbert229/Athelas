@@ -136,6 +136,26 @@
             }
         },
         {
+            "name": "linux-aarch64",
+            "displayName": "Linux Release for 64-bit ARM, cross-built on an x86-64 PC (linux-release first: its recompiler; XBE_AARCH64_SYSROOT)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "toolchainFile": "${sourceDir}/../../../sdk/cmake/linux-aarch64.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "XBE_PGO": "OFF",
+                "CMAKE_C_FLAGS": "-march=armv8-a",
+                "CMAKE_CXX_FLAGS": "-march=armv8-a",
+                "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+                "XBE_HOST_TOOLS": "${sourceDir}/out/build/linux-release"
+            },
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            }
+        },
+        {
             "name": "macos-base",
             "hidden": true,
             "generator": "Ninja",
@@ -206,6 +226,10 @@
         {
             "name": "linux-appimage",
             "configurePreset": "linux-appimage"
+        },
+        {
+            "name": "linux-aarch64",
+            "configurePreset": "linux-aarch64"
         },
         {
             "name": "macos-debug",
