@@ -23,6 +23,17 @@ bool Probe() {
     app.apiVersion = VK_API_VERSION_1_2;
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app;
+    std::vector<const char*> names;
+#ifndef _WIN32
+    // MoltenVK is listed only with portability enumeration
+    uint32_t xn = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &xn, nullptr);
+    std::vector<VkExtensionProperties> inst(xn);
+    if (xn) vkEnumerateInstanceExtensionProperties(nullptr, &xn, inst.data());
+    AddPortability(inst.data(), xn, names, ci.flags);
+    ci.enabledExtensionCount = uint32_t(names.size());
+    ci.ppEnabledExtensionNames = names.data();
+#endif
     VkInstance instance = VK_NULL_HANDLE;
     VkResult r = vkCreateInstance(&ci, nullptr, &instance);
     if (r != VK_SUCCESS) {
@@ -34,7 +45,12 @@ bool Probe() {
     vkEnumeratePhysicalDevices(instance, &n, nullptr);
     std::vector<VkPhysicalDevice> devices(n);
     if (n) vkEnumeratePhysicalDevices(instance, &n, devices.data());
+#ifdef _WIN32
     LOGR("vulkan: loader %u.%u, %u GPU%s", VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), n, n == 1 ? "" : "s");
+#else
+    LOGR("vulkan: loader %u.%u (%s), %u GPU%s", VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), LibraryName(), n,
+         n == 1 ? "" : "s");
+#endif
     bool usable = false;
     for (VkPhysicalDevice d : devices) {
         VkPhysicalDeviceProperties p{};
@@ -50,9 +66,10 @@ bool Probe() {
         };
         bool ok = p.apiVersion >= VK_API_VERSION_1_2 && has(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         usable = usable || ok;
-        LOGR("vulkan:   %s, Vulkan %u.%u%s%s%s", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
+        LOGR("vulkan:   %s, Vulkan %u.%u%s%s%s%s", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
              VK_API_VERSION_MINOR(p.apiVersion), has("VK_KHR_dynamic_rendering") ? ", dynamic rendering" : "",
-             has("VK_KHR_push_descriptor") ? ", push descriptors" : "", ok ? "" : " (too old for the backend)");
+             has("VK_KHR_push_descriptor") ? ", push descriptors" : "",
+             has("VK_KHR_portability_subset") ? ", portability subset" : "", ok ? "" : " (too old for the backend)");
     }
     vkDestroyInstance(instance, nullptr);
     return usable;

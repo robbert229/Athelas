@@ -49,6 +49,10 @@
 #include "xdk/d3d8.h"
 #include "xdk/netplay.h"
 
+namespace gpu::vk {
+void SdlHint();  // gpu/vk_loader.cpp: on macOS, SDL's Vulkan library is the one the backend found
+}
+
 namespace app {
 
 namespace {
@@ -818,6 +822,7 @@ bool StartWindow(bool show) {
     sdl::LogScreens();
     g_call_event = SDL_RegisterEvents(1);
     SDL_WindowFlags flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_VULKAN;
+    gpu::vk::SdlHint();
     g_window = SDL_CreateWindow(title.c_str(), 1280, 720, flags);
     if (!g_window) {
         // no Vulkan loader: the window anyway, and the renderer says what is missing

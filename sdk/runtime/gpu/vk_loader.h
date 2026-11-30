@@ -11,6 +11,8 @@
 #endif
 #include <vulkan/vulkan.h>
 
+#include <vector>
+
 namespace gpu::vk {
 
 // the functions, by level: global (before an instance), instance, device
@@ -63,12 +65,20 @@ GPU_VK_DEVICE(GPU_VK_DECLARE)
 #undef GPU_VK_DECLARE
 extern PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
 
-// opens vulkan-1.dll (libvulkan.so.1, or SDL's once its video is up) and loads the global functions; false (and why, in reason) when this PC has no Vulkan
+// opens vulkan-1.dll (libvulkan.so.1, libvulkan.1.dylib or MoltenVK on macOS, or SDL's once its video is up) and loads the global functions; false (and why, in reason) when this PC has no Vulkan
 bool OpenLibrary(const char** reason);
 // the instance and device functions; a missing one is null (optional ones are checked before use)
 void LoadInstance(VkInstance instance);
 void LoadDevice(VkDevice device);
 // the library's own lookup, for ImGui's Vulkan backend
 PFN_vkVoidFunction Lookup(const char* name, void* instance);
+// the library opened (or the one that would be), for the log
+const char* LibraryName();
+// macOS: finds the loader and names it in SDL_HINT_VULKAN_LIBRARY, before the window is made with SDL_WINDOW_VULKAN,
+// so SDL and the backend use the same library (SDL looks only in dyld's paths, not in the app). Elsewhere nothing.
+void SdlHint();
+// with VK_KHR_portability_enumeration among the instance's extensions: it, and the flag that lists portability
+// drivers (MoltenVK) too
+void AddPortability(const VkExtensionProperties* ext, uint32_t n, std::vector<const char*>& names, VkInstanceCreateFlags& flags);
 
 }  // namespace gpu::vk

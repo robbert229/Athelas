@@ -13,6 +13,9 @@
 
 namespace gpu {
 
+std::atomic<bool> g_vertex_within_stride{false};
+std::atomic<uint32_t> g_vertex_stride_align{4};
+
 namespace {
 
 constexpr uint32_t kTypeFloat2H = 0x72;  // FLOAT2H
@@ -272,12 +275,14 @@ constexpr uint32_t kStrideAlign = 4;            // the input assembler reads str
 constexpr uint32_t kElementOffsetEnd = 0x10000;  // the element offset is stored as uint16_t
 
 bool RawReadable(const State& s, const Inputs& inputs) {
+    bool within = g_vertex_within_stride.load(std::memory_order_relaxed);
+    uint32_t align = g_vertex_stride_align.load(std::memory_order_relaxed);
     for (int k = 0; k < inputs.nregs; k++) {
         const auto& in = inputs.layout.inputs[size_t(inputs.regs[k])];
         HostElement he = HostFormat(in.type);
         uint32_t stride = StrideOf(s, inputs.layout, in);
-        bool readable = he.format && stride && stride % kStrideAlign == 0 && in.offset < kElementOffsetEnd &&
-                        in.offset % std::min<uint32_t>(he.bytes, 4) == 0;
+        bool readable = he.format && stride && stride % align == 0 && in.offset < kElementOffsetEnd &&
+                        in.offset % std::min<uint32_t>(he.bytes, 4) == 0 && (!within || in.offset + he.bytes <= stride);
         if (!readable) {
             LOG_FIRST(32, "vertex: converted on the CPU: v%d type %02X offset %u stride %u", inputs.regs[k], in.type,
                       in.offset, stride);
