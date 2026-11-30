@@ -142,6 +142,17 @@ Work on `integration/m2` (stacked on `integration/m1`), in four workstreams:
 Exit: an arm64 `.app` that plays ROTK on an M1-class Mac (macOS 13+) on Vulkan-on-Metal, at 60 fps in level 1,
 fullscreen and windowed, with pad, keyboard and sound.
 
+Work on `integration/m3` (stacked on `integration/m2`), in four workstreams. What can be checked on the Linux PC is
+done there first (the macOS paths exercised on Linux, simulated 16 KB pages, an aarch64 Linux build under QEMU,
+the portability subset's limits forced on the PC's GPU); the rest on the Mac:
+
+| Stream | Scope |
+| --- | --- |
+| M3-A kernel | guest memory through `shm_open`, 16 KB host pages, the base address hint, threads (affinity, names, QoS), the weak-symbol check with Apple's linker |
+| M3-B ARM64 | an aarch64 build and run (Linux under QEMU, then the Mac), `-ffp-contract=off`, the lockstep check between x86-64 and ARM64, the mixed-architecture co-op rule |
+| M3-C Vulkan on Metal | the loader and portability enumeration, the portability subset audit and its workarounds, MoltenVK against KosmicKrisp, the pipeline cache |
+| M3-D Mac app | CMake and presets for macOS, the `.app` and `Info.plist`, data in Application Support, Retina, fullscreen, Cmd+Q and Cmd+F, signing, the `.zip`/`.dmg`, a `macos-14` CI job, docs |
+
 - **Guest memory** (`kernel/memory.cpp`):
   - No `memfd_create` on macOS: back the physical RAM with `shm_open` + `shm_unlink` (or `mach_vm_remap`) and map
     it twice, as Linux does.
