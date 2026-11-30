@@ -23,6 +23,9 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 #endif
 
 namespace kernel {
@@ -102,6 +105,8 @@ void NameHostThread(const char* name) {
     using Fn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     static Fn set = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
     if (set) set(GetCurrentThread(), w);
+#elif defined(__APPLE__)
+    pthread_setname_np(name);  // the calling thread only
 #else
     pthread_setname_np(pthread_self(), name);
 #endif
@@ -114,6 +119,9 @@ void ApplyAffinity() {
     if (!m) return;
 #ifdef _WIN32
     SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR(m));
+#elif defined(__APPLE__)
+    // macOS has no affinity, only QoS (Spawn's user interactive keeps the guest's threads on performance cores)
+    LOG_FIRST(1, "threads: processor mask %llX ignored (macOS has no affinity)", (unsigned long long)m);
 #else
     cpu_set_t set;
     CPU_ZERO(&set);
@@ -150,7 +158,10 @@ void Spawn(std::function<void()> fn) {
 #else
     pthread_attr_t attr;
     pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 64u << 20);
+    if (int e = pthread_attr_setstacksize(&attr, 64u << 20)) LOG_FIRST(1, "threads: no 64 MB stacks (%d)", e);
+#ifdef __APPLE__
+    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
     pthread_t th;
     int rc = pthread_create(&th, &attr, [](void* p) -> void* {
         if (g_thread_started) g_thread_started();
