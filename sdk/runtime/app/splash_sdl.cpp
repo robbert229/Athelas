@@ -75,7 +75,7 @@ bool OpenSplash() {
     std::filesystem::path path;
     for (const char* ext : {".bmp", ".png"}) {
         std::error_code ec;
-        path = ExeDir() / (std::filesystem::path(kGame.splash).string() + ext);
+        path = ResourceDir() / (std::filesystem::path(kGame.splash).string() + ext);
         if (std::filesystem::exists(path, ec) && (image = Read(path, clear))) break;
     }
     if (!image) return false;

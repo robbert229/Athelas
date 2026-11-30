@@ -140,7 +140,7 @@ void MovieSubtitles(const std::string& name) {
     std::vector<Cue> cues;
     if (Get().movie_subtitles && !name.empty()) {
         std::error_code ec;
-        std::filesystem::path dir = ExeDir() / "subtitles";
+        std::filesystem::path dir = ResourceDir() / "subtitles";
         std::string want = Lower(name) + ".srt";
         for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
             if (Lower(it->path().filename().string()) == want) {

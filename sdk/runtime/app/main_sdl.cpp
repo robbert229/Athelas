@@ -5,10 +5,14 @@
 #ifndef _WIN32
 #include <dlfcn.h>
 #include <fcntl.h>
-#include <semaphore.h>
 #include <signal.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#include <mach/mach_time.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -91,11 +95,17 @@ std::string Utf8(const std::wstring& w) {
     return s;
 }
 
-// the command line: main's, or /proc/self/cmdline for a program with its own main (the smoke test)
+// the command line: main's, or the process's own for a program with its own main (the smoke test): /proc/self/cmdline,
+// on macOS the C runtime's copy
 const std::vector<std::string>& Argv() {
     if (g_argv.empty()) {
+#ifdef __APPLE__
+        char** v = *_NSGetArgv();
+        for (int i = 0, n = *_NSGetArgc(); i < n && v[i]; i++) g_argv.push_back(v[i]);
+#else
         std::ifstream f("/proc/self/cmdline", std::ios::binary);
         for (std::string a; std::getline(f, a, '\0');) g_argv.push_back(a);
+#endif
     }
     return g_argv;
 }
@@ -180,8 +190,9 @@ void StartAudio() {
 // SIGINT and SIGTERM (Ctrl+C, a session's end, timeout): the first asks the window to close, as its close button
 // does. The window thread may be stuck (in SDL or the driver), so a second signal, or the game still running 5 s
 // later, ends the process at once; before the window's loop runs there is nothing to ask, and it ends at once too.
-// SDL's own handlers (which only queue a quit for the window thread) are left out.
-sem_t g_term_sem;
+// SDL's own handlers (which only queue a quit for the window thread) are left out. The handler wakes its thread
+// through a pipe (macOS has no unnamed semaphores: sem_init fails there).
+int g_term_pipe[2] = {-1, -1};
 std::atomic<int> g_term_signal{0};
 
 void OnTermSignal(int sig) {
@@ -191,13 +202,17 @@ void OnTermSignal(int sig) {
         raise(sig);
         return;
     }
-    sem_post(&g_term_sem);
+    char b = 1;
+    ssize_t n = write(g_term_pipe[1], &b, 1);
+    (void)n;
 }
 
 void InstallTermHandler() {
-    if (sem_init(&g_term_sem, 0, 0) != 0) return;
+    if (pipe(g_term_pipe) != 0) return;
+    for (int fd : g_term_pipe) fcntl(fd, F_SETFD, FD_CLOEXEC);
     std::thread([] {
-        while (sem_wait(&g_term_sem) != 0) {
+        char b;
+        while (read(g_term_pipe[0], &b, 1) != 1) {
         }
         int sig = g_term_signal.load();
         if (g_looping && !g_loop_done) {
@@ -415,7 +430,51 @@ intptr_t PointLp(float x, float y) {
     return intptr_t(uint32_t(px) | uint32_t(py) << 16);
 }
 
+#ifdef __APPLE__
+// window thread: Cmd+F (and the Window menu's Ctrl+Cmd+F, SDL's): windowed and back to the fullscreen mode it left,
+// kept in the settings
+DisplayMode g_left_mode = DisplayMode::Borderless;
+
+void ToggleFullscreen() {
+    Settings& s = Get();
+    if (s.display_mode == DisplayMode::Windowed) {
+        s.display_mode = g_left_mode;
+    } else {
+        g_left_mode = s.display_mode;
+        s.display_mode = DisplayMode::Windowed;
+    }
+    LOGR("display: %s (Cmd+F)", s.display_mode == DisplayMode::Windowed ? "windowed" : "fullscreen");
+    Save();
+    ApplyNow();
+}
+
+// window thread: the window went into or out of fullscreen by itself (its green button, the Window menu): the setting
+// follows. ApplyNow's own changes find the setting already as the window is.
+void FullscreenChanged() {
+    Settings& s = Get();
+    bool fullscreen = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
+    if (fullscreen == (s.display_mode != DisplayMode::Windowed)) return;
+    if (fullscreen) {
+        s.display_mode = g_left_mode;
+    } else {
+        g_left_mode = s.display_mode;
+        s.display_mode = DisplayMode::Windowed;
+    }
+    LOGR("display: %s (the window's own button or menu)", fullscreen ? "fullscreen" : "windowed");
+    Save();
+    UpdatePixelSize();
+}
+#endif
+
 void Key(const SDL_KeyboardEvent& k) {
+#ifdef __APPLE__
+    // Cmd with a key is the system's and the menu bar's (Cmd+Q quits through it, as the close button does); Cmd+F is
+    // the game's fullscreen toggle. The other Cmd keys still reach the game, as the Windows key's do there.
+    if (k.key == SDLK_F && (k.mod & SDL_KMOD_GUI)) {
+        if (k.down && !k.repeat) ToggleFullscreen();
+        return;
+    }
+#endif
     uint32_t vk = sdl::VirtualKey(k.scancode, k.key);
     if (!vk) return;
     sdl::SetHeld(vk, k.down);
@@ -545,6 +604,10 @@ void Handle(const SDL_Event& e) {
             break;
         case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
         case SDL_EVENT_WINDOW_HDR_STATE_CHANGED: UpdateHdr(); break;
+#ifdef __APPLE__
+        case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+        case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: FullscreenChanged(); break;
+#endif
         case SDL_EVENT_DISPLAY_ADDED:
         case SDL_EVENT_DISPLAY_REMOVED:
         case SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED:
@@ -566,7 +629,16 @@ std::string Title() {
 std::filesystem::path ExeDir() {
     static const std::filesystem::path dir = [] {
         std::error_code ec;
+#ifdef __APPLE__
+        // the path it was started by (a symlink, a relative path): its real folder, a .app's Contents/MacOS
+        char buf[4096];
+        uint32_t size = sizeof buf;
+        std::filesystem::path p;
+        if (_NSGetExecutablePath(buf, &size) == 0) p = std::filesystem::weakly_canonical(buf, ec);
+        if (p.empty() || ec) ec = std::make_error_code(std::errc::no_such_file_or_directory);
+#else
         auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
+#endif
         return ec ? std::filesystem::current_path(ec) : p.parent_path();
     }();
     return dir;
@@ -698,6 +770,13 @@ bool StartVideo() {
     // under gamescope the game keeps the screen when another window takes the focus (main.cpp's ApplyNow)
     if (Gamescope()) SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#ifdef __APPLE__
+    // fullscreen and borderless as a Space of their own, macOS's own fullscreen (SDL's default, set so it stays):
+    // the green button, the Window menu and Mission Control work, the menu bar shows at the top edge, and a notch is
+    // left black rather than covering the picture's top. A mode change (fullscreen at another size) is SDL's other,
+    // Space-less kind on its own.
+    SDL_SetHint(SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES, "1");
+#endif
     InstallTermHandler();
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         LOGE("window: SDL's video didn't start: %s", SDL_GetError());
@@ -808,10 +887,21 @@ void Pace() {
     // quarter millisecond is spun, as on Windows
     auto wake = next - std::chrono::microseconds(250);
     if (wake > clock::now()) {
+#ifdef __APPLE__
+        // no clock_nanosleep: mach_wait_until, on the clock steady_clock reads (mach_absolute_time's ticks)
+        static const mach_timebase_info_data_t tb = [] {
+            mach_timebase_info_data_t t{};
+            mach_timebase_info(&t);
+            return t;
+        }();
+        auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(wake - clock::now()).count();
+        if (ns > 0) mach_wait_until(mach_absolute_time() + uint64_t(ns) * tb.denom / tb.numer);
+#else
         auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(wake.time_since_epoch()).count();
         timespec ts{time_t(ns / 1000000000), long(ns % 1000000000)};
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {
         }
+#endif
     }
     while (clock::now() < next) std::this_thread::yield();
 }
@@ -821,6 +911,8 @@ void Pace() {
 // the game (a port's own main; a test such as the smoke target links its own)
 __attribute__((weak)) int main(int argc, char** argv) {
     app::g_argv.assign(argv, argv + argc);
+    // a macOS .app: its folders and game, as the Linux start script gives them
+    bool game_known = app::sdl::BundleArgs(app::g_argv);
     // a launcher's questions, answered before anything else starts
     if (app::Args().version) {
         std::printf("%s\n", app::kGame.version);
@@ -845,6 +937,7 @@ __attribute__((weak)) int main(int argc, char** argv) {
     if (relaunched && !logx::kVerbose) LOGR("Relaunched: %s", IMAGE_XBE);
     else app::LogSystem();
 
+    if (!game_known) app::sdl::AskForGame();
     app::GameFiles game;
     if (!app::FindGame(game)) return app::kExitNoGame;
 

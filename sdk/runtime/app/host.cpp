@@ -17,6 +17,10 @@ namespace app {
 
 int Instance() { return Args().instance; }
 
+#ifdef _WIN32
+std::filesystem::path ResourceDir() { return ExeDir(); }  // (off Windows bundle_sdl.cpp's: a .app's Resources)
+#endif
+
 std::filesystem::path TextureDir() { return Args().textures.empty() ? ExeDir() / "textures" : Args().textures; }
 
 std::filesystem::path LogFolder() { return Args().log.empty() ? ExeDir() / "logs" : Args().log.parent_path(); }

@@ -12,6 +12,7 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -100,7 +101,7 @@ struct Pipe {
 unsigned long Pid() { return static_cast<unsigned long>(getpid()); }
 
 // Discord's socket: discord-ipc-0 to 9 in $XDG_RUNTIME_DIR, $TMPDIR (and $TMP, $TEMP) or /tmp, or in the Flatpak's
-// or the Snap's folder inside them
+// or the Snap's folder inside them. macOS's Discord makes it in $TMPDIR, the user's own /var/folders/.../T/.
 struct Pipe {
     int fd = -1;
     bool Connected() const { return fd >= 0; }
@@ -127,6 +128,7 @@ struct Pipe {
         int s = socket(AF_UNIX, SOCK_STREAM, 0);
         int on = 1;
         if (s >= 0) setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+        if (s >= 0) fcntl(s, F_SETFD, FD_CLOEXEC);
 #endif
         if (s < 0) return;
         if (connect(s, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {

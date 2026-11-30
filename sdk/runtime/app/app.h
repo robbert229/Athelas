@@ -204,6 +204,8 @@ extern float g_min_frame_aspect;
 extern bool g_vulkan_fallback;
 
 std::filesystem::path ExeDir();
+// the files that ship with the exe (lang/, subtitles/, the splash): beside it, in a macOS .app its Contents/Resources
+std::filesystem::path ResourceDir();
 // the game in assets (game_files.cpp): its folder and this executable's xbe, from the extracted files or a disc
 // image (.iso), which it mounts as D:; false after telling the player what is missing
 struct GameFiles {

@@ -1,9 +1,14 @@
 // the log's opening lines off Windows (system_info.cpp's twin): what the game runs on and with which settings, from
-// /proc, /sys, /etc/os-release and uname
+// /proc, /sys, /etc/os-release and uname; on macOS from sysctl and the I/O Registry
 #ifndef _WIN32
 #include <sched.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <sys/sysctl.h>
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -32,7 +37,7 @@ std::string Trim(std::string s) {
     return s;
 }
 
-std::string ReadLine(const fs::path& path) {
+[[maybe_unused]] std::string ReadLine(const fs::path& path) {
     std::ifstream f(path);
     std::string line;
     std::getline(f, line);
@@ -45,7 +50,7 @@ std::string Env(const char* name) {
 }
 
 // "key: value" or "key=value" lines (/proc/cpuinfo, /proc/meminfo, os-release): each value of key, in order
-std::vector<std::string> Values(const fs::path& path, const std::string& key, char sep) {
+[[maybe_unused]] std::vector<std::string> Values(const fs::path& path, const std::string& key, char sep) {
     std::vector<std::string> out;
     std::ifstream f(path);
     for (std::string line; std::getline(f, line);) {
@@ -58,6 +63,88 @@ std::vector<std::string> Values(const fs::path& path, const std::string& key, ch
     return out;
 }
 
+#ifdef __APPLE__
+std::string Sysctl(const char* name) {
+    char buf[256] = {};
+    size_t size = sizeof buf - 1;
+    return sysctlbyname(name, buf, &size, nullptr, 0) == 0 ? Trim(buf) : std::string();
+}
+
+int64_t SysctlInt(const char* name) {
+    int64_t v = 0;
+    size_t size = sizeof v;
+    if (sysctlbyname(name, &v, &size, nullptr, 0) != 0) return 0;
+    if (size == 4) return int64_t(int32_t(uint32_t(v)));  // an int, in the low half (little-endian)
+    return v;
+}
+
+// "macOS 15.3 (24D60, Darwin 24.3.0)", and how it was started: from a .app, under Rosetta
+std::string OsVersion() {
+    std::string name = "macOS " + Sysctl("kern.osproductversion");
+    std::string build = Sysctl("kern.osversion");
+    utsname u{};
+    if (uname(&u) == 0) name += " (" + (build.empty() ? "" : build + ", ") + u.sysname + " " + u.release + ")";
+    fs::path macos = ExeDir();
+    if (macos.filename() == "MacOS" && macos.parent_path().filename() == "Contents") name += ", from a .app";
+    // run from a read-only copy until Finder moves it (bundle_sdl.cpp's Beside finds the original's folder)
+    if (macos.string().find("/AppTranslocation/") != std::string::npos) name += " (translocated)";
+    if (SysctlInt("sysctl.proc_translated") == 1) name += ", under Rosetta";
+    return name;
+}
+
+std::string Session() {
+    std::string s = "macOS desktop";
+    if (std::string d = Env("SDL_VIDEO_DRIVER"); !d.empty()) s += ", SDL_VIDEO_DRIVER=" + d;
+    if (!Env("SSH_CONNECTION").empty()) s += ", started over SSH";
+    return s;
+}
+
+// "Apple M1 (8 cores: 4 performance, 4 efficiency; 8 threads)"
+std::string CpuName(unsigned& cores, unsigned& threads) {
+    cores = unsigned(SysctlInt("hw.physicalcpu"));
+    threads = unsigned(SysctlInt("hw.logicalcpu"));
+    std::string name = Sysctl("machdep.cpu.brand_string");
+    if (int64_t levels = SysctlInt("hw.nperflevels"); levels == 2) {
+        int64_t p = SysctlInt("hw.perflevel0.physicalcpu"), e = SysctlInt("hw.perflevel1.physicalcpu");
+        name += ", " + std::to_string(p) + " performance and " + std::to_string(e) + " efficiency cores";
+    }
+    return name.empty() ? "unknown" : name;
+}
+
+double RamGb() { return double(SysctlInt("hw.memsize")) / (1024.0 * 1024.0 * 1024.0); }
+
+// the graphics: each IOAccelerator's model and cores ("Apple M1, 8 GPU cores")
+std::vector<std::string> Gpus() {
+    std::vector<std::string> out;
+    io_iterator_t it = 0;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &it) != KERN_SUCCESS)
+        return out;
+    for (io_object_t o; (o = IOIteratorNext(it));) {
+        std::string line;
+        if (CFTypeRef model = IORegistryEntrySearchCFProperty(o, kIOServicePlane, CFSTR("model"), kCFAllocatorDefault,
+                                                              kIORegistryIterateRecursively | kIORegistryIterateParents)) {
+            char buf[128] = {};
+            if (CFGetTypeID(model) == CFStringGetTypeID())
+                CFStringGetCString(CFStringRef(model), buf, sizeof buf, kCFStringEncodingUTF8);
+            else if (CFGetTypeID(model) == CFDataGetTypeID())
+                CFDataGetBytes(CFDataRef(model), CFRangeMake(0, std::min<CFIndex>(CFDataGetLength(CFDataRef(model)), sizeof buf - 1)),
+                               reinterpret_cast<UInt8*>(buf));
+            line = Trim(buf);
+            CFRelease(model);
+        }
+        if (CFTypeRef n = IORegistryEntryCreateCFProperty(o, CFSTR("gpu-core-count"), kCFAllocatorDefault, 0)) {
+            int cores = 0;
+            if (CFGetTypeID(n) == CFNumberGetTypeID() && CFNumberGetValue(CFNumberRef(n), kCFNumberIntType, &cores) && cores)
+                line += ", " + std::to_string(cores) + " GPU cores";
+            CFRelease(n);
+        }
+        IOObjectRelease(o);
+        if (!line.empty()) out.push_back(line);
+    }
+    IOObjectRelease(it);
+    return out;
+}
+#else
 std::string OsVersion() {
     std::string name;
     for (const char* f : {"/etc/os-release", "/usr/lib/os-release"}) {
@@ -192,9 +279,15 @@ long CoreSpeed(int cpu) {
     if (!capacity.empty()) return std::atol(capacity.c_str()) << 24;
     return std::atol(ReadLine(dir / "cpufreq" / "cpuinfo_max_freq").c_str());
 }
+#endif  // __APPLE__
 
 }  // namespace
 
+#ifdef __APPLE__
+// macOS has no thread affinity (the scheduler takes it as a hint at most; kernel/threads.cpp's is a no-op there): the
+// mask names the first core, and one_core's threads still take turns as the setting asks
+uint64_t OneCoreMask() { return 1; }
+#else
 uint64_t OneCoreMask() {
     // the first of the fastest cores this process may run on: a performance core where they differ
     cpu_set_t set;
@@ -209,6 +302,7 @@ uint64_t OneCoreMask() {
     }
     return best < 0 ? 1 : 1ull << best;
 }
+#endif
 
 void LogSystem() {
     std::time_t now = std::time(nullptr);

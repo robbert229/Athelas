@@ -2,6 +2,8 @@
 // SDL3 builds (not Windows): what main_sdl.cpp, keyboard_sdl.cpp, screens_sdl.cpp and crash_posix.cpp share
 #include <atomic>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -26,4 +28,10 @@ bool Relaunched();                        // --relaunched: started again by kern
 // any thread: the game window shows HDR, with its SDR white and headroom in scRGB units, as the window thread last read
 bool WindowHdr(float& white, float& headroom);
 void InstallCrashHandler();               // crash_posix.cpp: at start, on the main thread
+// bundle_sdl.cpp, a macOS .app: the folders and the game added to the command line as the Linux start script adds
+// them (argv as main got it); false when no game was found. Outside a .app nothing is added, and true.
+bool BundleArgs(std::vector<std::string>& argv);
+// no game for the .app: a message box says where to put it or lets the player choose it (remembered, and the game
+// starts again with it); otherwise the run ends with kExitNoGame
+[[noreturn]] void AskForGame();
 }  // namespace app::sdl

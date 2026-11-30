@@ -73,7 +73,7 @@ void Load(uint32_t lang) {
     g_loaded = lang;
     g_lines.clear();
     if (!lang || lang >= rotk::kSubtitleLanguages) return;
-    std::filesystem::path p = app::ExeDir() / "lang" / (std::string(rotk::kSubtitleCodes[lang]) + ".txt");
+    std::filesystem::path p = app::ResourceDir() / "lang" / (std::string(rotk::kSubtitleCodes[lang]) + ".txt");
     std::ifstream f(p, std::ios::binary);
     if (!f) {
         LOGW("subtitles: no %s", p.string().c_str());

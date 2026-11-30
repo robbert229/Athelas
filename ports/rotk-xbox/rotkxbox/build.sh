@@ -1,11 +1,19 @@
 #!/bin/bash
-# build.sh: the Linux twin of build.bat. XDK symbols on the first build, the recompile, then CMake (preset
-# linux-release, or the one named: ./build.sh linux-debug). Needs clang, lld, cmake, ninja, git and Python 3.
+# build.sh: the Linux and macOS twin of build.bat. XDK symbols on the first build, the recompile, then CMake (preset
+# linux-release, on a Mac macos-arm64, or the one named: ./build.sh linux-debug). Needs clang, lld (Linux), cmake,
+# ninja, git and Python 3; on a Mac the Xcode command line tools' clang and linker.
 set -e
 GAME_TITLE="ROTK Xbox PC port"
 GAME_XBE=default.xbe
 GAME_EXE=ROTKXbox
-PRESET=${1:-linux-release}
+if [ "$(uname -s)" = Darwin ]; then
+    MAC=1
+    PRESET=${1:-macos-arm64}
+else
+    MAC=
+    PRESET=${1:-linux-release}
+fi
+# (macOS has realpath from 13 on, and no GNU-only flags are used below: sed, grep and head as BSD has them)
 cd "$(dirname "$(realpath "$0")")"
 OUT=$PWD/out/build/$PRESET
 
@@ -30,8 +38,16 @@ fi
 
 echo "[1/3] Toolchain"
 missing=""
-for t in clang++ ld.lld cmake ninja git python3; do command -v $t >/dev/null || missing="$missing $t"; done
-[ -z "$missing" ] || fail "Missing:$missing (Fedora: sudo dnf install clang lld cmake ninja-build git python3)."
+if [ -n "$MAC" ]; then
+    xcode-select -p >/dev/null 2>&1 || fail "The Xcode command line tools are missing: run xcode-select --install."
+    tools="clang++ cmake ninja git python3"
+    hint="cmake and ninja: brew install cmake ninja, or pip3 install --user cmake ninja"
+else
+    tools="clang++ ld.lld cmake ninja git python3"
+    hint="Fedora: sudo dnf install clang lld cmake ninja-build git python3"
+fi
+for t in $tools; do command -v $t >/dev/null || missing="$missing $t"; done
+[ -z "$missing" ] || fail "Missing:$missing ($hint)."
 echo "      $(clang++ --version | head -1)"
 
 echo "[2/3] XDK symbols"
@@ -53,5 +69,9 @@ cmake --build "$OUT" || fail "Read the last message above."
 
 echo
 echo "  $GAME_TITLE built."
-echo "  $OUT/$GAME_EXE"
+if [ -n "$MAC" ]; then
+    echo "  $OUT/$GAME_EXE.app"
+else
+    echo "  $OUT/$GAME_EXE"
+fi
 echo
