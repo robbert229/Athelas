@@ -240,6 +240,7 @@ public:
     bool DeliverLate(uint32_t data) override;
     void RecordLate(uint32_t data) override;
     void Flush() override;
+    void Idle() override;
     void SetGamma(const uint8_t* ramp) override;
     // S13, the visibility tests (as Direct3D 12's): occlusion queries counted at our resolution, given back in the
     // title's pixels. Fences and busy checks stay the Backend defaults (the render thread does them)
@@ -722,6 +723,10 @@ private:
     uint32_t frame_ = 0;
     bool lost_ = false;
     bool recording_ = false;  // frames_[frame_].cmd is open
+    // the queue's submits and presents against Idle, which runs on another thread as the process ends; after it,
+    // closing_ and nothing more is sent
+    std::mutex queue_lock_;
+    bool closing_ = false;
 
     VkPhysicalDeviceMemoryProperties mem_props_{};
     VkFormat depth_fmt_ = VK_FORMAT_D24_UNORM_S8_UINT;
@@ -1752,6 +1757,12 @@ void VkBackend::WaitSerial(uint64_t value) {
 }
 
 // the graphics device is gone: logged, then the same plain message as Direct3D 12's
+void VkBackend::Idle() {
+    std::lock_guard queue(queue_lock_);  // waits for a submit or present in progress on the title's thread
+    closing_ = true;
+    if (device_ && queue_) vkQueueWaitIdle(queue_);  // the only queue the backend sends to
+}
+
 void VkBackend::DeviceLost(const char* where, VkResult r) {
     if (lost_) return;
     lost_ = true;
@@ -1848,7 +1859,13 @@ void VkBackend::Submit(bool wait) {
         si.signalSemaphoreCount = 1;
         si.pSignalSemaphores = &progress_;
     }
+    std::unique_lock queue(queue_lock_);
+    if (closing_) {
+        lost_ = true;  // the process is ending (Idle): the fence was reset and is never submitted, so never waited on
+        return;
+    }
     VkResult r = vkQueueSubmit(queue_, 1, &si, f.done);
+    queue.unlock();
     if (r == VK_SUCCESS) serial_ = value;
     if (r != VK_SUCCESS) {
         if (r == VK_ERROR_DEVICE_LOST) DeviceLost("queue submit", r);
@@ -6236,9 +6253,15 @@ void VkBackend::Present(const Surface& front) {
         tsi.pSignalSemaphoreValues = values;
         si.pNext = &tsi;
     }
+    std::unique_lock queue(queue_lock_);  // to after the present below
+    if (closing_) {
+        lost_ = true;  // as in Submit
+        return;
+    }
     r = vkQueueSubmit(queue_, 1, &si, f.done);
     if (r == VK_SUCCESS) serial_ = values[1];
     if (r != VK_SUCCESS) {
+        queue.unlock();  // DeviceLost ends the process through app::Fail, whose IdleGpu takes the lock
         if (r == VK_ERROR_DEVICE_LOST) DeviceLost("queue submit", r);
         lost_ = true;  // the fence is reset and was never submitted: waiting on it would never end
         LOG_FIRST(4, "vulkan: vkQueueSubmit failed (%s)", ResultName(r));
@@ -6261,6 +6284,7 @@ void VkBackend::Present(const Surface& front) {
     }
     swap_t = std::chrono::steady_clock::now();
     r = vkQueuePresentKHR(queue_, &pi);
+    queue.unlock();
     if (present_wait_) {
         present_id_ = id;
         if (!swap_first_id_) swap_first_id_ = id;

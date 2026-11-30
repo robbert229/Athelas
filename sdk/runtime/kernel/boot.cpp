@@ -21,6 +21,7 @@
 #include <unistd.h>
 #endif
 #include "xbe/xbe.h"
+#include "xdk/d3d8.h"
 #include "xdk/netplay.h"
 
 namespace dispatch {
@@ -227,6 +228,7 @@ void Relaunch(const char* exe) {
     argv.push_back(nullptr);
     // the sockets would be inherited across exec and keep the new instance from binding the same ports
     xnet::CloseSockets();
+    d3d::IdleGpu();  // as kernel::Shutdown: the new image starts with this one's GPU work finished
     execv(path.c_str(), argv.data());
     LOGE("relaunch: cannot start %s (%s)", path.c_str(), std::strerror(errno));
 #endif
@@ -237,6 +239,7 @@ void Relaunch(const char* exe) {
 void Shutdown(int code) {
     netplay::End();  // online co-op: the partner told and the router's port given back (no atexit handlers here)
     TidyHardDisk();
+    d3d::IdleGpu();  // off Windows: the GPU's work finished first (nothing on Windows)
     LOGR("Exit (%d)", code);
     logx::Flush();
 #ifdef _WIN32

@@ -17,5 +17,8 @@ extern void (*g_guest_draw)(const gpu::State& s);
 // the transforms a title stored in the device itself (inlined SetTransform), into the renderer: what the
 // library's state flush would load (a title's own override of that flush calls it)
 void TakeDeviceTransforms();
+// the process is about to end (kernel::Shutdown, app::Fail, a relaunch): off Windows the renderer's work is finished
+// first, for at most a couple of seconds (a hung GPU doesn't keep the game from closing). Nothing on Windows
+void IdleGpu();
 
 }  // namespace d3d

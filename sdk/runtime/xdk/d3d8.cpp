@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <atomic>
 #include <chrono>
+#include <future>
+#include <memory>
 #include <condition_variable>
 #include <cstdio>
 #include <string>
@@ -424,6 +426,24 @@ std::recursive_mutex& Lock() { return g_lock; }
 void TakeDeviceTransforms() {
     DeviceLock lock;
     TakeTransformsNow();
+}
+
+void IdleGpu() {
+#ifndef _WIN32
+    // the game used to end with frames still on the GPU; on the PC's NVIDIA driver (Linux, 2026-11-26) a run of quick
+    // starts and exits ended with the card faulted (Xid 51) until a reboot, and this is the suspected cause. It waits
+    // on a thread of its own: the title's thread may be stuck in a present (a hidden window) or the GPU hung
+    gpu::Backend* backend = g_backend.get();
+    if (!backend) return;
+    auto done = std::make_shared<std::promise<void>>();
+    std::future<void> idle = done->get_future();
+    std::thread([backend, done] {
+        backend->Idle();
+        done->set_value();
+    }).detach();
+    if (idle.wait_for(std::chrono::seconds(2)) != std::future_status::ready)
+        LOGE("gpu: still busy 2 s after the game asked it to finish; the game closes anyway");
+#endif
 }
 
 }  // namespace d3d

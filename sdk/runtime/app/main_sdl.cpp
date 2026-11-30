@@ -42,6 +42,7 @@
 #include "gpu/backend.h"
 #include "image_symbols.h"
 #include "kernel/kernel.h"
+#include "xdk/d3d8.h"
 #include "xdk/netplay.h"
 
 namespace app {
@@ -625,6 +626,8 @@ void Fail(int code, const std::wstring& message) {
         }
     });
     netplay::End();         // online co-op: as kernel::Shutdown
+    d3d::IdleGpu();         // as kernel::Shutdown: the GPU's work finished first
+    logx::Flush();
     g_exiting_with = code;  // only now (after the box): the renderer's teardown then doesn't wait for a thread the exit ends
     std::_Exit(code);
 }
