@@ -55,6 +55,12 @@ struct Assembled {
     std::array<std::vector<uint8_t>, 16> gathered;  // raw vertices copied in draw order when the indices are sparse
 };
 
+// Vulkan on Metal (VK_KHR_portability_subset): an element the input assembler reads raw must end inside its vertex
+// (offset + size <= stride) and strides be multiples of the alignment, or the draw is converted on the CPU. Set by the
+// Vulkan backend for such a device; otherwise false and 4, as before.
+extern std::atomic<bool> g_vertex_within_stride;
+extern std::atomic<uint32_t> g_vertex_stride_align;
+
 // the FVF bits translated to the register layout the XDK's declarations use
 void FvfInputs(uint32_t fvf, VertexShader& out);
 

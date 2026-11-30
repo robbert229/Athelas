@@ -134,6 +134,60 @@
             "cacheVariables": {
                 "CMAKE_EXE_LINKER_FLAGS": "-static-libstdc++ -static-libgcc"
             }
+        },
+        {
+            "name": "linux-aarch64",
+            "displayName": "Linux Release for 64-bit ARM, cross-built on an x86-64 PC (linux-release first: its recompiler; XBE_AARCH64_SYSROOT)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "toolchainFile": "${sourceDir}/../../../sdk/cmake/linux-aarch64.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "XBE_PGO": "OFF",
+                "CMAKE_C_FLAGS": "-march=armv8-a",
+                "CMAKE_CXX_FLAGS": "-march=armv8-a",
+                "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+                "XBE_HOST_TOOLS": "${sourceDir}/out/build/linux-release"
+            },
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Linux"
+            }
+        },
+        {
+            "name": "macos-base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang",
+                "CMAKE_CXX_COMPILER": "clang++",
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0"
+            },
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            }
+        },
+        {
+            "name": "macos-debug",
+            "displayName": "macOS Debug (Apple Silicon)",
+            "inherits": "macos-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug"
+            }
+        },
+        {
+            "name": "macos-arm64",
+            "displayName": "macOS Release, Apple Silicon (build.sh, release_mac.sh)",
+            "inherits": "macos-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "XBE_PGO": "OFF"
+            }
         }
     ],
     "buildPresets": [
@@ -172,6 +226,18 @@
         {
             "name": "linux-appimage",
             "configurePreset": "linux-appimage"
+        },
+        {
+            "name": "linux-aarch64",
+            "configurePreset": "linux-aarch64"
+        },
+        {
+            "name": "macos-debug",
+            "configurePreset": "macos-debug"
+        },
+        {
+            "name": "macos-arm64",
+            "configurePreset": "macos-arm64"
         }
     ]
 }

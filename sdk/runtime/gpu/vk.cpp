@@ -175,6 +175,111 @@ bool HasExtension(const std::vector<VkExtensionProperties>& list, const char* na
     return false;
 }
 
+// VK_KHR_portability_subset (Vulkan on Metal: MoltenVK; KosmicKrisp is a full driver and lists none). A provisional
+// extension, in vulkan_beta.h, which the headers here don't have: its two structures as the spec has them.
+constexpr const char* kPortabilitySubset = "VK_KHR_portability_subset";
+struct PortabilityFeatures {
+    VkStructureType sType = VkStructureType(1000163000);  // VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR
+    void* pNext = nullptr;
+    VkBool32 constantAlphaColorBlendFactors = VK_TRUE, events = VK_TRUE, imageViewFormatReinterpretation = VK_TRUE,
+             imageViewFormatSwizzle = VK_TRUE, imageView2DOn3DImage = VK_TRUE, multisampleArrayImage = VK_TRUE,
+             mutableComparisonSamplers = VK_TRUE, pointPolygons = VK_TRUE, samplerMipLodBias = VK_TRUE,
+             separateStencilMaskRef = VK_TRUE, shaderSampleRateInterpolationFunctions = VK_TRUE,
+             tessellationIsolines = VK_TRUE, tessellationPointMode = VK_TRUE, triangleFans = VK_TRUE,
+             vertexAttributeAccessBeyondStride = VK_TRUE;
+};
+struct PortabilityProperties {
+    VkStructureType sType = VkStructureType(1000163001);  // ..._PORTABILITY_SUBSET_PROPERTIES_KHR
+    void* pNext = nullptr;
+    uint32_t minVertexInputBindingStrideAlignment = 1;
+};
+
+// Test runs: XBE_VK_PORTABILITY=1 treats this card as a Mac's (rotkx-15): every portability subset feature false,
+// MoltenVK's 4 byte stride alignment, no D24S8, and neither VK_EXT_depth_bias_control nor VK_EXT_device_fault (which
+// MoltenVK and KosmicKrisp lack), so the workarounds below run on the PC. Players never set it.
+const bool g_portability_test = [] {
+    const char* e = std::getenv("XBE_VK_PORTABILITY");
+    return e && *e && *e != '0';
+}();
+// what the device lacks, set at its creation (one backend at a time)
+bool g_sampler_bias = true;  // a sampler's mipLodBias (MoltenVK only on Apple10 GPUs): else the pixel shader adds it
+bool g_const_alpha = true;   // CONSTANT_ALPHA as a colour factor: else CONSTANT_COLOR, the constant's alpha in each channel
+
+// a blend factor that reads the constant's alpha (0x8003, 0x8004) or its colour (0x8001, 0x8002)
+bool ConstAlphaFactor(uint32_t v) { return v == 0x8003 || v == 0x8004; }
+bool ConstColorFactor(uint32_t v) { return v == 0x8001 || v == 0x8002; }
+
+// samplerMipLodBias false: each stage's bias (a push constant) added by the pixel shader, as SampleBias, to every
+// plain sample of the stage's texture (texN.Sample(smpN, ...)); the helpers' taps (HUD sharpening, wide taps) read
+// targets and screen pictures without mip levels. A shader without such a sample is left as it was.
+std::string BiasInShader(std::string s) {
+    bool any = false;
+    for (int i = 0; i < 4; i++) {
+        const std::string call = "tex" + std::to_string(i) + ".Sample(smp" + std::to_string(i) + ",";
+        for (size_t p = 0; (p = s.find(call, p)) != std::string::npos;) {
+            size_t q = p + call.find('(');
+            int depth = 0;
+            for (; q < s.size(); q++)
+                if (s[q] == '(') depth++;
+                else if (s[q] == ')' && --depth == 0) break;
+            if (q >= s.size()) break;
+            s.insert(q, ", lodb[" + std::to_string(i) + "]");
+            s.replace(p + 5, 6, "SampleBias");  // (after "texN.")
+            p = q;
+            any = true;
+        }
+    }
+    return any ? "[[vk::push_constant]] cbuffer LB { float4 lodb; };\n" + s : s;
+}
+
+// the test switch's device: every subset feature false
+PortabilityFeatures NoPortability() {
+    PortabilityFeatures f{};
+    f.constantAlphaColorBlendFactors = f.events = f.imageViewFormatReinterpretation = f.imageViewFormatSwizzle =
+        f.imageView2DOn3DImage = f.multisampleArrayImage = f.mutableComparisonSamplers = f.pointPolygons =
+            f.samplerMipLodBias = f.separateStencilMaskRef = f.shaderSampleRateInterpolationFunctions =
+                f.tessellationIsolines = f.tessellationPointMode = f.triangleFans = f.vertexAttributeAccessBeyondStride =
+                    VK_FALSE;
+    return f;
+}
+
+// the subset in the log, each missing feature with what the backend does instead (the audit, rotkx-15); sets the
+// flags the workarounds read. on: the device lists the subset (or the test switch is set)
+void SetPortability(bool on, const PortabilityFeatures& f, uint32_t stride_align) {
+    g_sampler_bias = !on || f.samplerMipLodBias;
+    g_const_alpha = !on || f.constantAlphaColorBlendFactors;
+    g_vertex_within_stride = on && !f.vertexAttributeAccessBeyondStride;
+    g_vertex_stride_align = std::max(on ? stride_align : 1u, 4u);  // (vertex.cpp reads strides in dwords anyway)
+    if (!on) return;
+    LOGR("vulkan: portability subset%s, vertex strides in steps of %u", g_portability_test ? " (XBE_VK_PORTABILITY test)" : "",
+         stride_align);
+    const struct {
+        VkBool32 have;
+        const char *name, *instead;
+    } list[] = {
+        {f.constantAlphaColorBlendFactors, "constantAlphaColorBlendFactors",
+         "constant colour factors, with the constant's alpha in every channel"},
+        {f.samplerMipLodBias, "samplerMipLodBias", "the stage's bias added in the pixel shader"},
+        {f.vertexAttributeAccessBeyondStride, "vertexAttributeAccessBeyondStride",
+         "vertices with an element past the stride converted on the CPU"},
+        {f.mutableComparisonSamplers, "mutableComparisonSamplers",
+         "none: shadow samplers are written to sets (every Mac GPU has it in MoltenVK)"},
+        {f.triangleFans, "triangleFans", "not used: fans, quads and polygons are drawn as lists"},
+        {f.pointPolygons, "pointPolygons", "not used: point fill is drawn solid"},
+        {f.separateStencilMaskRef, "separateStencilMaskRef", "not used: one stencil reference and mask for both faces"},
+        {f.imageViewFormatSwizzle, "imageViewFormatSwizzle", "not used: every view reads its image as it is"},
+        {f.imageViewFormatReinterpretation, "imageViewFormatReinterpretation", "not used: every view has its image's format"},
+        {f.imageView2DOn3DImage, "imageView2DOn3DImage", "not used"},
+        {f.multisampleArrayImage, "multisampleArrayImage", "not used: anti-aliased targets have one layer"},
+        {f.events, "events", "not used"},
+        {f.shaderSampleRateInterpolationFunctions, "shaderSampleRateInterpolationFunctions", "not used"},
+        {f.tessellationIsolines, "tessellationIsolines", "not used"},
+        {f.tessellationPointMode, "tessellationPointMode", "not used"},
+    };
+    for (const auto& e : list)
+        if (!e.have) LOGR("vulkan:   no %s: %s", e.name, e.instead);
+}
+
 const char* ResultName(VkResult r) {
     switch (r) {
         case VK_SUCCESS: return "VK_SUCCESS";
@@ -585,6 +690,12 @@ private:
     std::unordered_set<uint64_t> dumped_;
     // a stage's sampler as Direct3D 12's StageSampler and EnsureStageSamplers make it (S5): clamp the draw's
     // coordinates all in 0..1; extra the console_textures mip bias; enlarge_smooth above 1.2 x 480 lines in a 3D draw
+    float StageBias(const State& s, int i, const StageBind& sb, float extra) const;
+    // a draw's pixel shader source (with the mip bias in it on a device without samplerMipLodBias)
+    static std::string PixelSource(const PixelKey& pk) {
+        std::string h = PixelHlsl(pk);
+        return g_sampler_bias ? h : BiasInShader(std::move(h));
+    }
     VkSampler StageSampler(const State& s, int i, const TexInfo& info, const StageBind& sb, bool clamp, float extra,
                            bool enlarge_smooth);
     VkPipeline Pipeline(const PipeKey& k, VkShaderModule vs, VkShaderModule ps);
@@ -862,6 +973,9 @@ bool VkBackend::Init(uint32_t width, uint32_t height) {
     PickScale();
     const char* why = nullptr;
     if (!OpenLibrary(&why)) return Fail(why ? why : "no Vulkan loader");
+#ifndef _WIN32
+    LOGR("vulkan: library %s", LibraryName());
+#endif
     if (!CreateInstance() || !CreateSurface() || !PickDevice() || !CreateDevice() || !CreateSwapchain() ||
         !CreateFrames() || !PickDepthFormat() || !CreateDrawResources() || !InitUi()) {
         Destroy();  // nothing left holding the window, so Direct3D 12 can take it
@@ -942,6 +1056,10 @@ bool VkBackend::CreateInstance() {
     app_info.apiVersion = VK_API_VERSION_1_2;
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app_info;
+#ifndef _WIN32
+    // MoltenVK is a portability driver: the loader lists it only to an instance that asks
+    AddPortability(ext.data(), uint32_t(ext.size()), names, ci.flags);
+#endif
     ci.enabledExtensionCount = uint32_t(names.size());
     ci.ppEnabledExtensionNames = names.data();
     ci.enabledLayerCount = uint32_t(layers.size());
@@ -1088,7 +1206,7 @@ bool VkBackend::CreateDevice() {
     v12_have.pNext = (dr_ext || dr_core) ? &dr_have : nullptr;
     // S18 (D16): depth bias in 24-bit steps on a float depth buffer (AMD's D32S8), as Direct3D 12 counts it
     VkPhysicalDeviceDepthBiasControlFeaturesEXT bias_have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
-    bool bias_ext = HasExtension(ext, VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
+    bool bias_ext = HasExtension(ext, VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME) && !g_portability_test;
     if (bias_ext) {
         bias_have.pNext = v12_have.pNext;
         v12_have.pNext = &bias_have;
@@ -1098,7 +1216,7 @@ bool VkBackend::CreateDevice() {
     VkPhysicalDevicePresentWaitFeaturesKHR pw_have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
     VkPhysicalDeviceFaultFeaturesEXT fault_have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
     bool pace_ext = HasExtension(ext, VK_KHR_PRESENT_ID_EXTENSION_NAME) && HasExtension(ext, VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
-    bool fault_ext = HasExtension(ext, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+    bool fault_ext = HasExtension(ext, VK_EXT_DEVICE_FAULT_EXTENSION_NAME) && !g_portability_test;
     if (pace_ext) {
         pw_have.pNext = v12_have.pNext;
         pid_have.pNext = &pw_have;
@@ -1108,9 +1226,27 @@ bool VkBackend::CreateDevice() {
         fault_have.pNext = v12_have.pNext;
         v12_have.pNext = &fault_have;
     }
+    // what Metal can't do (MoltenVK lists the extension, and it must then be enabled), each taken round (rotkx-15)
+    PortabilityFeatures sub{};
+    PortabilityProperties sub_props{};
+    bool subset_ext = HasExtension(ext, kPortabilitySubset);
+    if (subset_ext) {
+        sub.pNext = v12_have.pNext;
+        v12_have.pNext = &sub;
+    }
     VkPhysicalDeviceFeatures2 have{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     have.pNext = &v12_have;
     if (vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(gpu_, &have);
+    if (subset_ext && vkGetPhysicalDeviceProperties2) {
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        p2.pNext = &sub_props;
+        vkGetPhysicalDeviceProperties2(gpu_, &p2);
+    }
+    if (g_portability_test) {
+        sub = NoPortability();
+        sub_props.minVertexInputBindingStrideAlignment = 4;  // MoltenVK before Apple5 GPUs (1 from Apple5; M1 is 7)
+    }
+    SetPortability(subset_ext || g_portability_test, sub, sub_props.minVertexInputBindingStrideAlignment);
     // a 1.3 device on our 1.2 instance: the extension is the safe way to ask for it
     dynamic_rendering_ = dr_ext && dr_have.dynamicRendering;
     timeline_ = v12_have.timelineSemaphore;
@@ -1157,6 +1293,7 @@ bool VkBackend::CreateDevice() {
     ubo_align_ = std::max<VkDeviceSize>(p.limits.minUniformBufferOffsetAlignment, 16);
 
     std::vector<const char*> names = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    if (subset_ext) names.push_back(kPortabilitySubset);
     if (dynamic_rendering_) names.push_back(VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME);
     if (bias_unorm_) names.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
     if (present_wait_) {
@@ -1584,12 +1721,13 @@ void VkBackend::Destroy() {
     gpu_ = VK_NULL_HANDLE;
 }
 
-// D24S8 as the console's depth buffer; AMD cards lack it as an attachment, D32S8 then
+// D24S8 as the console's depth buffer; AMD cards and Apple GPUs lack it as an attachment, D32S8 then
 bool VkBackend::PickDepthFormat() {
     vkGetPhysicalDeviceMemoryProperties(gpu_, &mem_props_);
     for (VkFormat f : {VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT}) {
         VkFormatProperties fp{};
         vkGetPhysicalDeviceFormatProperties(gpu_, f, &fp);
+        if (g_portability_test && f == VK_FORMAT_D24_UNORM_S8_UINT) fp = {};  // Apple GPUs have no D24S8
         if (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) {
             depth_fmt_ = f;
             LOGI("vulkan: depth buffers %s", f == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8");
@@ -2740,9 +2878,10 @@ VkBlendFactor VkBlend(uint32_t v, bool alpha) {
         case 0x308: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
         case 0x8001: return alpha ? VK_BLEND_FACTOR_CONSTANT_ALPHA : VK_BLEND_FACTOR_CONSTANT_COLOR;
         case 0x8002: return alpha ? VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA : VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
-        // the constant colour's alpha in every channel: Vulkan has the factor D3D12 lacks
-        case 0x8003: return VK_BLEND_FACTOR_CONSTANT_ALPHA;
-        case 0x8004: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+        // the constant colour's alpha in every channel: Vulkan has the factor D3D12 lacks (not as a colour factor on
+        // Metal: the colour then, with the alpha copied to every channel at the draw)
+        case 0x8003: return alpha || g_const_alpha ? VK_BLEND_FACTOR_CONSTANT_ALPHA : VK_BLEND_FACTOR_CONSTANT_COLOR;
+        case 0x8004: return alpha || g_const_alpha ? VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA : VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
         default: return VK_BLEND_FACTOR_ONE;
     }
 }
@@ -2941,6 +3080,12 @@ bool VkBackend::CreateDrawResources() {
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pl.setLayoutCount = 1;
     pl.pSetLayouts = &set_layout_;
+    // without samplerMipLodBias: the four stages' biases, for BiasInShader's pixel shaders
+    VkPushConstantRange lodb{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
+    if (!g_sampler_bias) {
+        pl.pushConstantRangeCount = 1;
+        pl.pPushConstantRanges = &lodb;
+    }
     r = vkCreatePipelineLayout(device_, &pl, nullptr, &pipe_layout_);
     if (r != VK_SUCCESS) return Fail("vkCreatePipelineLayout", r);
     // the driver's pipeline cache from the last run (S15), when it was this card's and driver's: a header check, as
@@ -3591,6 +3736,12 @@ bool VkBackend::CreatePackTexture(const pack::Image& img, const std::string& nam
     return true;
 }
 
+// stage i's mip level bias: the title's, the player's (lod_bias) and console_textures' (extra, not for targets), kept
+// in the range every Vulkan driver takes (maxSamplerLodBias is at least 2, 15 or more on desktop cards)
+float VkBackend::StageBias(const State& s, int i, const StageBind& sb, float extra) const {
+    return std::clamp(Bits(s.tss[size_t(i)][kTssMipLodBias]) + app::Get().lod_bias + (sb.target ? 0.0f : extra), -15.0f, 15.0f);
+}
+
 // D3DTEXF: 1 point, 2 linear, 3 anisotropic
 VkSampler VkBackend::StageSampler(const State& s, int i, const TexInfo& info, const StageBind& sb, bool clamp,
                                     float extra, bool enlarge_smooth) {
@@ -3609,8 +3760,8 @@ VkSampler VkBackend::StageSampler(const State& s, int i, const TexInfo& info, co
     si.addressModeU = VkAddress(clamp && t[kTssAddressU] == kTaddressWrap ? kTaddressClamp : t[kTssAddressU]);
     si.addressModeV = VkAddress(clamp && t[kTssAddressV] == kTaddressWrap ? kTaddressClamp : t[kTssAddressV]);
     si.addressModeW = VkAddress(t[kTssAddressW]);
-    // kept in the range every Vulkan driver takes (maxSamplerLodBias is at least 2, 15 or more on desktop cards)
-    si.mipLodBias = std::clamp(Bits(t[kTssMipLodBias]) + app::Get().lod_bias + (target ? 0.0f : extra), -15.0f, 15.0f);
+    // without samplerMipLodBias (MoltenVK) the pixel shader adds it (BiasInShader)
+    si.mipLodBias = g_sampler_bias ? StageBias(s, i, sb, extra) : 0.0f;
     si.minLod = float(t[kTssMaxMipLevel]);
     si.maxLod = mip ? VK_LOD_CLAMP_NONE : si.minLod;
     // Vulkan's border is one of three colours: the nearest of transparent black, opaque black, opaque white
@@ -3890,6 +4041,7 @@ void VkBackend::WarmUp(std::vector<PipeKey> keys, std::vector<SeedSrc> seed) {
         for (size_t i = 0; i < seed.size(); i++) {
             std::error_code ec;
             spirv::Stage st = seed[i].profile[0] == 'v' ? spirv::Stage::Vertex : spirv::Stage::Pixel;
+            if (!g_sampler_bias && st == spirv::Stage::Pixel) seed[i].src = BiasInShader(std::move(seed[i].src));  // as drawn
             if (!std::filesystem::exists(SpvPath(SpvHash(seed[i].src, seed[i].entry.c_str(), st)), ec)) todo.push_back(i);
         }
         std::atomic<size_t> next{0}, made{0};
@@ -4111,7 +4263,7 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
     VkShaderModule ps = VK_NULL_HANDLE;
     {
         auto it = modules_.find(pkey);
-        ps = it != modules_.end() ? it->second : ShaderModule(pkey, PixelHlsl(pk), spirv::Stage::Pixel);
+        ps = it != modules_.end() ? it->second : ShaderModule(pkey, PixelSource(pk), spirv::Stage::Pixel);
     }
     if (!vs || !ps) return;
 
@@ -4281,7 +4433,7 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
         fputc('\n', cap_);
         std::string vsrc = VertexHlsl(s, a, sh);
         CaptureShader("vs", sh.vkey, sh.quad ? QuadHlsl(std::move(vsrc)) : vsrc);
-        CaptureShader("ps", pkey, PixelHlsl(pk));
+        CaptureShader("ps", pkey, PixelSource(pk));
     }
 
 
@@ -4344,7 +4496,21 @@ void VkBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t cou
     vkCmdSetScissor(cb, 0, 1, &sc);
     float bf[4];
     Color(SimpleState(s, kMBlendColor), bf);
+    // without constantAlphaColorBlendFactors the colour factor is CONSTANT_COLOR (VkBlend): the alpha in every channel
+    if (!g_const_alpha && k.blend && (ConstAlphaFactor(k.src) || ConstAlphaFactor(k.dst))) {
+        LOG_FIRST(1, "vulkan: a blend by the blend colour's alpha, as its colour with the alpha in every channel");
+        if (ConstColorFactor(k.src) || ConstColorFactor(k.dst))
+            LOG_FIRST(1, "vulkan: a blend reads the blend colour's colour and its alpha: drawn with the alpha (no "
+                         "constantAlphaColorBlendFactors)");
+        bf[0] = bf[1] = bf[2] = bf[3];
+    }
     vkCmdSetBlendConstants(cb, bf);
+    if (!g_sampler_bias) {
+        float lb[4]{};
+        for (int i = 0; i < 4; i++)
+            if (sb[i].view) lb[i] = StageBias(s, i, sb[i], extra);
+        vkCmdPushConstants(cb, pipe_layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(lb), lb);
+    }
     vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, SimpleState(s, kMStencilRef) & 0xFF);
     if (!DrawGeometry(cb, a)) return;
     // what the next draw in the same state can draw with (the pipeline already holds the vertex layout; the

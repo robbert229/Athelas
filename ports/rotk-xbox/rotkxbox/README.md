@@ -13,6 +13,8 @@ An unofficial native PC port of the original Xbox game *The Lord of the Rings: T
 
 **On Linux and the Steam Deck:** a native build, no Proton or Wine. See [Linux and Steam Deck](#linux-and-steam-deck).
 
+**On a Mac with Apple Silicon:** a native build, no CrossOver or Wine (new, being tested). See [macOS](#macos).
+
 The US release of the game is supported. Another release is detected and you are asked before it starts.
 
 ## What it adds
@@ -93,6 +95,7 @@ The picture is darker than the PC version's because it keeps the Xbox's brightne
 - Or Linux, natively: an x86-64-v2 processor (SSE4.2: Intel from 2008, AMD from 2011), glibc 2.35 or newer (Ubuntu
   22.04, Fedora 36, Debian 12, SteamOS 3 and later) and a Vulkan 1.2 driver (Mesa or NVIDIA's). An X11 or Wayland
   desktop, or gamescope.
+- Or macOS 13 Ventura or newer on Apple Silicon (M1 or later), natively. Intel Macs aren't supported.
 - A keyboard and mouse or a controller.
 
 ## Linux and Steam Deck
@@ -128,13 +131,35 @@ moves them; an empty `portable.txt` beside the AppImage, or in the tarball's fol
 
 Saves on the Deck are in `/home/deck/.local/share/athelas/rotk-xbox/saves`; back that folder up to keep them.
 
+## macOS
+
+`ROTKXbox-<version>-macos-arm64.zip` (or the `.dmg` of the same folder) holds `ROTKXbox.app`; its Vulkan driver (on
+Metal) is inside it, so nothing else needs installing.
+
+1. Unzip it, keep `ROTKXbox.app` in its folder, and put your game beside the app: the `.iso`, or a folder named
+   `assets` with `default.xbe` at its top. The game can be anywhere else too: started without it, the app says where
+   to put it and offers to choose the folder or `.iso`, and remembers the choice. `--game <folder or .iso>` (from
+   Terminal: `ROTKXbox.app/Contents/MacOS/ROTKXbox --game ...`) or `ROTKXBOX_GAME` work as on Linux.
+2. The app isn't signed with a paid Apple Developer ID, so the first start is blocked ("Apple could not verify..."):
+   click **Done**, open **System Settings > Privacy & Security**, click **Open Anyway** beside "ROTK Xbox was
+   blocked", then **Open**. (On macOS 13 and 14, Control-click the app > **Open** does the same.) After that it starts
+   with a double-click.
+3. **Cmd+F** (or the window's green button, or Ctrl+Cmd+F) switches between fullscreen and a window, and is
+   remembered; **Cmd+Q** quits as closing the window does. Fullscreen is macOS's own (a Space of its own: swipe
+   between it and the desktop; on a MacBook with a notch the picture sits below it). Controllers macOS knows (Xbox,
+   PlayStation, MFi) work over USB or Bluetooth. The F keys may need **fn** held.
+
+**Where its files go.** Settings (`settings.toml`), saves, logs, the shader cache, screenshots and texture packs go to
+`~/Library/Application Support/Athelas/rotk-xbox`. `ROTKXBOX_DATA` moves them; an empty `portable.txt` beside
+`ROTKXbox.app` keeps them in its folder instead. A command-line `--config`, `--saves`, ... wins, as on Linux.
+
 ## Files it writes
 
-From Athelas: `ROTK-Xbox\saves` (save games), `ROTK-Xbox\rotkx.log` and `ROTK-Xbox\achievements.txt`, with the settings in `ROTKFix.ini`. On its own, beside the exe: `settings.toml`, `hdd` (save games), `shadercache` (safe to delete; it refills), `logs`, `textures` and `Screenshots`. On Linux the same files go to `~/.local/share/athelas/rotk-xbox` (above). Your game files are only read, never changed.
+From Athelas: `ROTK-Xbox\saves` (save games), `ROTK-Xbox\rotkx.log` and `ROTK-Xbox\achievements.txt`, with the settings in `ROTKFix.ini`. On its own, beside the exe: `settings.toml`, `hdd` (save games), `shadercache` (safe to delete; it refills), `logs`, `textures` and `Screenshots`. On Linux the same files go to `~/.local/share/athelas/rotk-xbox`, on a Mac to `~/Library/Application Support/Athelas/rotk-xbox` (above). Your game files are only read, never changed.
 
 ## If something goes wrong
 
-The log says why the game stopped. A crash also leaves a `.dmp` file in `CrashDumps` beside the log (on Linux, a crash log in `logs/CrashDumps`). Include both when you report a problem.
+The log says why the game stopped. A crash also leaves a `.dmp` file in `CrashDumps` beside the log (on Linux and macOS, a crash log in `logs/CrashDumps`). Include both when you report a problem.
 
 ## Building
 
@@ -153,6 +178,16 @@ podman (`linux/Containerfile`), so the result runs on any distribution from 2022
 to `release/` the AppImage, the `.tar.xz` (each with its `.sha256`) and the exe's debug information (`.debug`). Both
 start through `linux/rotkxbox.sh` (the AppImage's AppRun), which picks the data folder and finds the game. Neither
 holds any game files.
+
+### macOS
+
+`build.sh` builds on a Mac too (preset `macos-arm64`): the Xcode command line tools (`xcode-select --install`), cmake,
+ninja and Python 3 (`brew install cmake ninja`, or `pip3 install --user cmake ninja`). It writes
+`out/build/macos-arm64/ROTKXbox.app`, which finds the game in `assets` here. `release_mac.sh` builds that, adds the
+Vulkan loader and driver from `VULKAN_DIR` (the LunarG Vulkan SDK's `macOS` folder) to `Contents/Frameworks`, signs it
+ad-hoc (`SIGN_IDENTITY` names a Developer ID instead, with the hardened runtime notarisation needs), and writes to
+`release/` the `.zip`, the `.dmg`, their `.sha256` files and the `.dSYM`. Inside an `.app` the exe itself sets the
+data folder and finds the game, by the Linux start script's rules (`sdk/runtime/app/bundle_sdl.cpp`).
 
 ## Credits
 

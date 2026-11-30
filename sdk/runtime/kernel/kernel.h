@@ -253,6 +253,9 @@ extern bool g_boot_wrong_release;
 // the executable recompiled from an Xbox image path (D:\\default.xbe), null when there is none
 const char* ImageExe(std::string xbe_path);
 [[noreturn]] void Relaunch(const char* exe);
+#ifndef _WIN32
+std::string ExePath();  // this program's file (/proc/self/exe, _NSGetExecutablePath on macOS)
+#endif
 extern std::string g_launch_file;
 // The display a title keeps up through a quick reboot (D3DDevice_PersistDisplay): its front buffer goes to a file
 // beside launch.bin, and the next instance finds it as a surface at AvGetSavedDataAddress.

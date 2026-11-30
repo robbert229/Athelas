@@ -12,7 +12,11 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <sys/ucontext.h>  // (<ucontext.h> wants _XOPEN_SOURCE there)
+#else
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 
 #include <atomic>
@@ -136,11 +140,15 @@ void Handler(int sig, siginfo_t* si, void* uc_v) {
     Out f{open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)};
     Out e{2};
     auto* uc = static_cast<ucontext_t*>(uc_v);
-    uint64_t pc = 0;
-#if defined(__x86_64__)
+    uint64_t pc = 0, lr = 0;  // lr: arm64's return address, the caller of a leaf function that faulted
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (uc && uc->uc_mcontext) pc = uint64_t(uc->uc_mcontext->__ss.__pc), lr = uint64_t(uc->uc_mcontext->__ss.__lr);
+#elif defined(__APPLE__) && defined(__x86_64__)
+    if (uc && uc->uc_mcontext) pc = uint64_t(uc->uc_mcontext->__ss.__rip);
+#elif defined(__x86_64__)
     if (uc) pc = uint64_t(uc->uc_mcontext.gregs[REG_RIP]);
 #elif defined(__aarch64__)
-    if (uc) pc = uint64_t(uc->uc_mcontext.pc);
+    if (uc) pc = uint64_t(uc->uc_mcontext.pc), lr = uint64_t(uc->uc_mcontext.regs[30]);
 #endif
     uint64_t addr = uint64_t(reinterpret_cast<uintptr_t>(si ? si->si_addr : nullptr));
     uint64_t base = uint64_t(reinterpret_cast<uintptr_t>(kernel::g_base));
@@ -162,15 +170,19 @@ void Handler(int sig, siginfo_t* si, void* uc_v) {
                 o.Str(")");
             }
         }
-        o.Str(", host pc 0x");
-        o.Hex(pc);
-        Dl_info info{};
-        if (pc && dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fname) {
-            o.Str(" (");
-            o.Str(info.dli_fname);
-            o.Str("+0x");
-            o.Hex(pc - uint64_t(reinterpret_cast<uintptr_t>(info.dli_fbase)));
-            o.Str(")");
+        for (int k = 0; k < 2; k++) {
+            uint64_t at = k ? lr : pc;
+            if (k && !at) break;
+            o.Str(k ? ", lr 0x" : ", host pc 0x");
+            o.Hex(at);
+            Dl_info info{};
+            if (at && dladdr(reinterpret_cast<void*>(at), &info) && info.dli_fname) {
+                o.Str(" (");
+                o.Str(info.dli_fname);
+                o.Str("+0x");
+                o.Hex(at - uint64_t(reinterpret_cast<uintptr_t>(info.dli_fbase)));
+                o.Str(")");
+            }
         }
         o.Str("\n");
     }
@@ -209,7 +221,7 @@ void Handler(int sig, siginfo_t* si, void* uc_v) {
         f.Str("not on a guest thread\n");
     }
     // the host's stack: the recompiled functions are named by guest address (sub_XXXXXXXX); without the symbols
-    // exported, addr2line -e <exe> <offset> names them
+    // exported, addr2line -e <exe> <offset> names them (on macOS atos -o <exe> -l <load address> <address>)
     f.Str("host stack:\n");
     void* frames[64];
     int n = backtrace(frames, 64);

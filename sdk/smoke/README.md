@@ -77,6 +77,18 @@ XBE_PORT=ports/rotk-xbox/rotkxbox RUN=1 sdk/smoke/wincross.sh
 
 Under Wine `xbe_port_check.exe --no-dialogs` runs the real `wWinMain` as far as finding the game, and exits 2.
 
+## Weak functions and the linker
+
+The recompiled functions are weak (`X86_WEAK_FUNC` in `cpu/x86_ops.h`) and a host override, a strong definition of
+the same name, must win over them, including the calls the recompiled code makes from the weak one's own file.
+`weak_link/weak_link.sh` links one weak function, one override calling the original through `__imp__`, and a caller
+four ways (objects only, either side in a static library, both) and runs each; it exits 0 when every call went to
+the override. `LD=lld` for lld; on macOS without `LD` it is Apple's `ld`.
+
+```
+LD=lld sdk/smoke/weak_link/weak_link.sh
+```
+
 ## The Win32 app files off Windows
 
 Off Windows the build leaves out the Win32 app files (`XBE_WIN32_ONLY_SOURCES` in `cmake/XbeRecomp.cmake`) and builds

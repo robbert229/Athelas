@@ -23,6 +23,17 @@ sdk/harness/build.sh -r <repo> -g <generated/image> -o <out> [-n exe] [-x regex]
 
 `-x` leaves sources out, `-e` adds sources, `-G` shares the generated objects between builds.
 
+`ARCH` replaces `-march=x86-64-v2` and can carry definitions too. Lockstep (`XBE_LOCKSTEP=1`, online co-op, replays)
+needs the safepoints a port's CMake build has: `ARCH='-march=x86-64-v2 -DXBE_LOCKSTEP=1'`. 64-bit ARM from an x86-64
+PC, with an aarch64 root file system (`sdk/cmake/linux-aarch64.cmake`):
+
+```
+CXX='clang++ --target=aarch64-linux-gnu --sysroot=<root> -fuse-ld=lld' ARCH='-march=armv8-a -DXBE_LOCKSTEP=1' sdk/harness/build.sh ...
+QEMU_LD_PREFIX=<root> sdk/harness/run.sh -x <out>/<exe> ...
+```
+
+Generated objects are rebuilt only when their source is newer, not when the flags change: use another `-o` (or `-G`).
+
 ## Run
 
 ```

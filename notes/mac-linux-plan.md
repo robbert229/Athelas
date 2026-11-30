@@ -142,6 +142,17 @@ Work on `integration/m2` (stacked on `integration/m1`), in four workstreams:
 Exit: an arm64 `.app` that plays ROTK on an M1-class Mac (macOS 13+) on Vulkan-on-Metal, at 60 fps in level 1,
 fullscreen and windowed, with pad, keyboard and sound.
 
+Work on `integration/m3` (stacked on `integration/m2`), in four workstreams. What can be checked on the Linux PC is
+done there first (the macOS paths exercised on Linux, simulated 16 KB pages, an aarch64 Linux build under QEMU,
+the portability subset's limits forced on the PC's GPU); the rest on the Mac:
+
+| Stream | Scope |
+| --- | --- |
+| M3-A kernel | guest memory through `shm_open`, 16 KB host pages, the base address hint, threads (affinity, names, QoS), the weak-symbol check with Apple's linker |
+| M3-B ARM64 | an aarch64 build and run (Linux under QEMU, then the Mac), `-ffp-contract=off`, the lockstep check between x86-64 and ARM64, the mixed-architecture co-op rule |
+| M3-C Vulkan on Metal | the loader and portability enumeration, the portability subset audit and its workarounds, MoltenVK against KosmicKrisp, the pipeline cache |
+| M3-D Mac app | CMake and presets for macOS, the `.app` and `Info.plist`, data in Application Support, Retina, fullscreen, Cmd+Q and Cmd+F, signing, the `.zip`/`.dmg`, a `macos-14` CI job, docs |
+
 - **Guest memory** (`kernel/memory.cpp`):
   - No `memfd_create` on macOS: back the physical RAM with `shm_open` + `shm_unlink` (or `mach_vm_remap`) and map
     it twice, as Linux does.
@@ -158,6 +169,14 @@ fullscreen and windowed, with pad, keyboard and sound.
 - **Linking:** the recompiled functions are `__attribute__((weak))` and host overrides rely on a strong symbol
   winning (lld today, `x86_ops.h:31`). Apple's linker should honour that too, but confirm it early with one override
   and a test that calls through `__imp__`.
+- **ARM64 and floating point** (M3-B, `ports/rotk-xbox/notes/rotkx-18-arm64-lockstep.md`): the preset `linux-aarch64`
+  cross-builds ROTK for 64-bit ARM Linux on the PC (`sdk/cmake/linux-aarch64.cmake`, an aarch64 root file system); it
+  runs under QEMU, the game on lavapipe and the headless harness. Off Windows everything is built with
+  `-ffp-contract=off` (no fused multiply-add: the recompiled code had none to fuse, but 24 host files did on ARM64), and
+  lockstep resets ARM64's FPCR as it does x86's MXCSR. An x86-64 and an aarch64 build stayed bit for bit the same
+  through the film and Helm's Deep: by replay (233 one-second checks, and every 4 KB page at every one of 12,000 steps)
+  and in online co-op over UDP (51,360 frames). The Windows ARM64 presets still contract (proposed: the flag on those
+  two presets only). The Mac checks wait for the Mac.
 - **Vulkan on Metal** (`gpu/vk.cpp`, `gpu/vk_loader.cpp`):
   - The loader opens `libvulkan.1.dylib` from `Contents/Frameworks` (bundle the loader plus the ICD and its JSON),
     with `VK_KHR_portability_enumeration`, `VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR`, and
@@ -212,6 +231,11 @@ files call Win32 directly (`launcher/src/config.cpp` alone uses about 40 distinc
   Windows player could desync. Build the generated code with `-ffp-contract=off` everywhere, run the lockstep checks
   between an x86-64 and an ARM64 build, and only allow mixed-architecture co-op once they match; until then, warn or
   block it.
+  - M3-B: on Linux they match (rotkx-18), with `-ffp-contract=off` off Windows. Mixed-architecture co-op stays
+    refused, as any other exe is (`ExeHash`), until a build identity both exes share replaces it. That identity has
+    to name the game and the recompiled code, the Athelas version, the lockstep protocol, the floating-point model
+    (contraction off and musl's maths; the Windows ARM64 builds don't have it yet) and, until the Mac and Windows on
+    ARM have passed the same check, the architecture.
 - **Vulkan-on-Metal gaps:** a missing feature that ROTK's combiners need could mean a shader workaround. Find out in
   week one of M3 by running a frame capture of the menu and of level 1.
 - **16 KB pages:** a game that changes protection at 4 KB granularity and relies on the fault could misbehave. ROTK

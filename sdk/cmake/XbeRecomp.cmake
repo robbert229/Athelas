@@ -141,7 +141,7 @@ set(XBE_WIN32_ONLY_SOURCES gpu/d3d12.cpp gpu/upscale.cpp audio/xaudio2.cpp app/m
     app/splash.cpp app/netplay_window.cpp app/system_info.cpp app/handover.cpp)
 # the SDL3 window layer (app/main_sdl.cpp and its kin) is the other way round: everywhere but Windows
 set(XBE_SDL_APP_SOURCES app/main_sdl.cpp app/keyboard_sdl.cpp app/screens_sdl.cpp app/crash_posix.cpp
-    app/splash_sdl.cpp app/system_info_posix.cpp app/handover_posix.cpp app/netplay_window_sdl.cpp)
+    app/splash_sdl.cpp app/system_info_posix.cpp app/handover_posix.cpp app/netplay_window_sdl.cpp app/bundle_sdl.cpp)
 if(WIN32)
     list(REMOVE_ITEM XBE_RUNTIME_SOURCES ${XBE_SDK_DIR}/runtime/audio/sdl_audio.cpp)
     foreach(f ${XBE_SDL_APP_SOURCES})
@@ -171,6 +171,19 @@ endif()
 if(NOT WIN32)
     find_package(Threads REQUIRED)
 endif()
+# macOS (Apple Silicon): Apple's linker and SDK, macOS 13 at least (the presets' CMAKE_OSX_DEPLOYMENT_TARGET); each
+# image an .app (add_xbe_image), whose icon make_icns.py packs
+if(APPLE)
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        message(WARNING "CMAKE_OSX_DEPLOYMENT_TARGET isn't set: the build runs only on this Mac's macOS and newer (the "
+                        "macos presets set 13.0)")
+    endif()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    # what SDL3's static library calls (its window, pads, rumble, sound, Metal view, dialogs); the camera is off, so
+    # no AVFoundation or CoreMedia
+    set(XBE_MAC_FRAMEWORKS Cocoa IOKit GameController CoreHaptics AudioToolbox CoreAudio Metal QuartzCore Carbon
+        ForceFeedback CoreVideo CoreFoundation UniformTypeIdentifiers)
+endif()
 
 # What a target holding the SDK runtime needs besides its sources (XBE_RUNTIME_SOURCES, XBE_IMGUI_SOURCES, listed by
 # the caller so their order stays): include folders, definitions and libraries. Every image's executable, and the
@@ -183,6 +196,13 @@ function(xbe_host_runtime target)
         target_include_directories(${target} PRIVATE ${XBE_SDK_DIR}/harness/compat)
     endif()
     target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+    if(NOT WIN32)
+        # a * b + c never fused into one rounding: ARM64 (and x86 with FMA) would otherwise compute what x86-64-v2
+        # can't, and online co-op between them would part (notes/mac-linux-plan.md, Risks). The generated code and
+        # every host source alike. On x86-64-v2, which has no FMA, the results are the same (the generated code's
+        # objects too; some host files' instructions are chosen differently)
+        target_compile_options(${target} PRIVATE -ffp-contract=off)
+    endif()
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(${target} PRIVATE XBE_HAS_UPNP=1 MINIUPNP_STATICLIB)
     target_include_directories(${target} PRIVATE ${miniupnpc_SOURCE_DIR}/miniupnpc/include)
@@ -208,8 +228,59 @@ function(xbe_host_runtime target)
         # Vulkan is opened at run time (gpu/vk_loader.cpp), so no libvulkan here
         target_link_libraries(${target} PRIVATE ${libs} ${CMAKE_DL_LIBS} Threads::Threads)
     endif()
-    # lld keeps the recompiled weak functions overridable by the host ones
-    target_link_options(${target} PRIVATE -fuse-ld=lld -g)
+    if(APPLE)
+        foreach(f ${XBE_MAC_FRAMEWORKS})
+            target_link_libraries(${target} PRIVATE "-framework ${f}")
+        endforeach()
+        # Apple's own linker (the Xcode tools have no lld): it keeps the recompiled weak functions overridable by the
+        # host ones too (M3-A's check)
+        target_link_options(${target} PRIVATE -g)
+    else()
+        # lld keeps the recompiled weak functions overridable by the host ones
+        target_link_options(${target} PRIVATE -fuse-ld=lld -g)
+    endif()
+endfunction()
+
+# macOS: the image's executable as <target>.app (Info.plist.in), named XBE_BUNDLE_NAME (the menu bar's; 15
+# characters at most) or XBE_PRODUCT, its icon from XBE_ICON_PNGS (square PNGs, make_icns.py), the SDK's LICENSE and
+# THIRD_PARTY.txt in its Resources. A port adds its own Resources with MACOSX_PACKAGE_LOCATION (ROTK Xbox: lang/).
+# release_mac.sh adds the Vulkan driver and signs it.
+function(xbe_mac_bundle target)
+    string(TOLOWER "${target}" lower)
+    set(name "${XBE_BUNDLE_NAME}")
+    if(NOT name)
+        set(name "${XBE_PRODUCT}")
+    endif()
+    if(NOT name)
+        set(name "${target}")
+    endif()
+    set(version "${XBE_VERSION}")
+    if(NOT version)
+        set(version 0.0.0)
+    endif()
+    set(res)
+    foreach(f LICENSE THIRD_PARTY.txt)
+        get_filename_component(stem ${f} NAME_WE)
+        configure_file(${XBE_SDK_DIR}/${f} ${CMAKE_CURRENT_BINARY_DIR}/bundle/${stem}.txt COPYONLY)
+        list(APPEND res ${CMAKE_CURRENT_BINARY_DIR}/bundle/${stem}.txt)
+    endforeach()
+    if(XBE_ICON_PNGS)
+        set(icns ${CMAKE_CURRENT_BINARY_DIR}/bundle/${target}.icns)
+        add_custom_command(OUTPUT ${icns} COMMAND ${Python3_EXECUTABLE} ${XBE_SDK_DIR}/cmake/make_icns.py ${icns} ${XBE_ICON_PNGS}
+                           DEPENDS ${XBE_SDK_DIR}/cmake/make_icns.py ${XBE_ICON_PNGS} COMMENT "Icon ${target}.icns" VERBATIM)
+        list(APPEND res ${icns})
+        set_target_properties(${target} PROPERTIES MACOSX_BUNDLE_ICON_FILE ${target}.icns)
+    endif()
+    target_sources(${target} PRIVATE ${res})
+    set_source_files_properties(${res} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    set_target_properties(${target} PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${XBE_SDK_DIR}/cmake/Info.plist.in
+        MACOSX_BUNDLE_BUNDLE_NAME "${name}"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "athelas.${lower}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${version}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${version}"
+        MACOSX_BUNDLE_COPYRIGHT "Part of Athelas, see LICENSE.txt")
 endfunction()
 
 # One executable per recompiled image: its code from config/<config> (partitions as that config sets them),
@@ -266,6 +337,14 @@ function(add_xbe_image target xbe config partitions game_dir)
     add_dependencies(${target} recompile_${target})
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
     xbe_host_runtime(${target})
+    # a .app's data folder, ~/Library/Application Support/Athelas/<XBE_DATA_NAME> (bundle_sdl.cpp; the target's name
+    # in lower case without it)
+    if(XBE_DATA_NAME)
+        target_compile_definitions(${target} PRIVATE XBE_DATA_NAME="${XBE_DATA_NAME}")
+    endif()
+    if(APPLE)
+        xbe_mac_bundle(${target})
+    endif()
     if(XBE_LOCKSTEP)
         target_compile_definitions(${target} PRIVATE XBE_LOCKSTEP=1)
         message(STATUS "${target}: lockstep safepoints (XBE_LOCKSTEP)")

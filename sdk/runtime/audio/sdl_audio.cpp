@@ -11,6 +11,9 @@
 #include <chrono>
 #include <thread>
 #include <vector>
+#ifdef __APPLE__
+#include <pthread/qos.h>
+#endif
 
 #include "app/app.h"
 #include "app/sdl_window.h"
@@ -57,6 +60,9 @@ SDL_AudioStream* Open() {
 
 void StartOutput(std::function<void(float*, uint32_t)> render) {
     std::thread([render] {
+#ifdef __APPLE__
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);  // the mixer kept off the efficiency cores
+#endif
         if (!app::sdl::AudioUp()) return;  // (started on the window thread, as SDL wants; the reason logged there)
         SDL_AddEventWatch(Watch, nullptr);
         SDL_AudioStream* stream = Open();

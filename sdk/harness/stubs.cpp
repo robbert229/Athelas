@@ -1,14 +1,21 @@
 // stand ins for runtime parts the headless build leaves out (app/, the D3D12 and Vulkan backends): the achievements
-// do nothing, every graphics API request gets the null backend (null_backend.cpp)
+// do nothing, the button pictures are the game's own, every graphics API request gets the null backend
+// (null_backend.cpp)
 #include <memory>
 #include <vector>
 
 #include "app/app.h"
+#include "app/prompt_style.h"
 #include "gpu/backend.h"
 
 namespace app {
 bool g_vulkan_fallback = false;
-}
+uint32_t PromptStyle(uint32_t) { return 1; }
+const char* PromptStyleName(uint32_t) { return nullptr; }
+bool KeyCapPicture(const char*, int, int, float, gpu::pack::Image&) { return false; }
+const PromptPicture* FindPromptPicture(const char*, const char*) { return nullptr; }
+void PlacePicture(const gpu::pack::Image&, float, float, float, uint32_t, gpu::pack::Image&) {}
+}  // namespace app
 
 namespace ach {
 uint32_t VirtueDealt() { return 100; }

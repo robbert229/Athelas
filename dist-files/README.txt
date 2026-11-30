@@ -633,6 +633,22 @@ welcome (see REPORTING A PROBLEM; the game's log says "on Wine ... on macOS").
 - The ARM64 builds are for Windows on ARM PCs: on a Mac the usual (x64) builds
   are the ones to use; Athelas picks them by itself.
 
+THE RETURN OF THE KING (XBOX), NATIVE ON THE MAC
+The Xbox Return of the King also has a native build for Apple Silicon Macs
+(M1 or newer, macOS 13 or newer), no CrossOver: ROTKXbox-<version>-macos-
+arm64.zip (or the .dmg), a download of its own beside this one. Nothing else
+needs installing.
+1. Unzip it, keep ROTKXbox.app in its folder and put your game beside it:
+   the .iso, or a folder named assets (default.xbe at the top). Or start the
+   app without it and choose where the game is; the app remembers it.
+2. The first start is blocked, as the app isn't signed with a paid Apple
+   Developer ID: click Done, then in System Settings > Privacy & Security
+   click Open Anyway, then Open. After that it starts with a double-click.
+3. Cmd+F switches between fullscreen and a window, Cmd+Q quits.
+Its settings and saves are in ~/Library/Application Support/Athelas/
+rotk-xbox, not in the Athelas folder; Athelas doesn't start it or see its
+saves yet. Its README.txt has the rest.
+
 
 WIDE AND ULTRAWIDE SCREENS
 --------------------------
