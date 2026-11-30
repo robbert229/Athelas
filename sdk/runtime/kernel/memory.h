@@ -28,6 +28,9 @@ bool Init();
 uint8_t* Base();
 bool Commit(uint32_t va, uint32_t size);
 void Decommit(uint32_t va, uint32_t size);
+// a protection change the guest asked for (NtProtectVirtualMemory, MmSetAddressProtect): every page stays read
+// write, but one that doesn't fill its host pages is logged (pages above 4 KB)
+void NoteProtect(uint32_t va, uint32_t size, uint32_t protect);
 bool IsCommitted(uint32_t va);
 // the allocator's lock, for a reader on another thread that must not have a page decommitted under it (the texture
 // sweep); held only briefly
